@@ -25,15 +25,37 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept Android SDK licenses
+      - name: Configure pre-installed Android SDK & accept licenses
         run: |
-          SDKMANAGER="$(command -v sdkmanager || echo "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager")"
-          if [ -x "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --licenses > /dev/null || true
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "Using Android SDK at: ${SDK_ROOT}"
+
+          SDKMANAGER=""
+          if [ -x "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          else
+            SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
           fi
+
+          if [ -n "$SDKMANAGER" ]; then
+            echo "Found sdkmanager: ${SDKMANAGER}"
+            yes | "$SDKMANAGER" --licenses > /dev/null || true
+          else
+            echo "No sdkmanager found in ${SDK_ROOT}; continuing with pre-installed SDK licenses."
+          fi
+
+          # Ensure standard license hashes exist so Gradle can auto-download SDK 36.1 components
+          mkdir -p "${SDK_ROOT}/licenses"
+          grep -q "24333f8a63b6825ea9c5514f83c2829b004d1fee" "${SDK_ROOT}/licenses/android-sdk-license" 2>/dev/null || \
+            echo -e "\n24333f8a63b6825ea9c5514f83c2829b004d1fee" >> "${SDK_ROOT}/licenses/android-sdk-license"
+          grep -q "8933bad161af4178b1185d1a37fbf41ea5269c55" "${SDK_ROOT}/licenses/android-sdk-license" 2>/dev/null || \
+            echo -e "\n8933bad161af4178b1185d1a37fbf41ea5269c55" >> "${SDK_ROOT}/licenses/android-sdk-license"
+          grep -q "d56f5187479451eabf01fb78af6dfcb131a6481e" "${SDK_ROOT}/licenses/android-sdk-license" 2>/dev/null || \
+            echo -e "\nd56f5187479451eabf01fb78af6dfcb131a6481e" >> "${SDK_ROOT}/licenses/android-sdk-license"
+          grep -q "84831b9409646a918e30573bab4c9c91346d8abd" "${SDK_ROOT}/licenses/android-sdk-preview-license" 2>/dev/null || \
+            echo -e "\n84831b9409646a918e30573bab4c9c91346d8abd" >> "${SDK_ROOT}/licenses/android-sdk-preview-license"
 
       - name: Set up debug keystore
         run: |
@@ -52,9 +74,12 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
             echo "Generated fallback debug.keystore"
           fi
+          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
 
       - name: Make gradlew executable
-        run: chmod +x ./gradlew
+        run: |
+          ls -la
+          chmod +x ./gradlew
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
