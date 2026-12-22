@@ -1,0 +1,6 @@
+{
+  "name": "MADAD",
+  "description": "Local services marketplace for Mardan, KPK connecting households with verified service providers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

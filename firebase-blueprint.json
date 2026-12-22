@@ -1,0 +1,388 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Authenticated MADAD user profile (Customer, Provider, and/or Admin) stored in E.164 and PKT-ready format.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "Full display name" },
+        "email": { "type": "string", "description": "Google account email" },
+        "phoneE164": { "type": "string", "description": "Normalized +92 phone number" },
+        "preferredLang": { "type": "string", "enum": ["en", "ur"] },
+        "selectedAreaId": { "type": "string", "description": "Selected Mardan neighborhood ID" },
+        "activeRole": { "type": "string", "enum": ["customer", "provider", "admin"] },
+        "providerEnabled": { "type": "boolean" },
+        "avatarMediaId": { "type": "string", "description": "Firestore media_assets document ID for profile photo" },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] },
+        "suspensionReason": { "type": "string" },
+        "deletionRequested": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["uid", "displayName", "preferredLang", "activeRole", "providerEnabled", "status", "deletionRequested", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Admin-managed local service category.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string" },
+        "nameEn": { "type": "string" },
+        "nameUr": { "type": "string" },
+        "iconKey": { "type": "string" },
+        "sortOrder": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "nameEn", "nameUr", "iconKey", "sortOrder", "active", "createdAt", "updatedAt"]
+    },
+    "Area": {
+      "title": "Area",
+      "description": "Mardan pilot neighborhood coverage area.",
+      "type": "object",
+      "properties": {
+        "city": { "type": "string" },
+        "nameEn": { "type": "string" },
+        "nameUr": { "type": "string" },
+        "sortOrder": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["city", "nameEn", "nameUr", "sortOrder", "active", "createdAt", "updatedAt"]
+    },
+    "Provider": {
+      "title": "Provider",
+      "description": "Service provider profile, verification status, schedule, and Mardan coverage.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "businessType": { "type": "string", "enum": ["INDIVIDUAL", "BUSINESS"] },
+        "phoneE164": { "type": "string" },
+        "bio": { "type": "string" },
+        "experienceYears": { "type": "integer" },
+        "categoryIds": { "type": "array" },
+        "coverageAreaIds": { "type": "array" },
+        "available": { "type": "boolean" },
+        "workingDays": { "type": "array" },
+        "workingHoursLabel": { "type": "string" },
+        "verificationStatus": { "type": "string", "enum": ["UNVERIFIED", "PENDING", "VERIFIED", "REJECTED", "MORE_INFO_NEEDED"] },
+        "verificationNote": { "type": "string" },
+        "phoneVerified": { "type": "boolean" },
+        "identityChecked": { "type": "boolean" },
+        "qualificationChecked": { "type": "boolean" },
+        "kycDocRef": { "type": "string" },
+        "kycDocType": { "type": "string" },
+        "ratingAvg": { "type": "number" },
+        "reviewCount": { "type": "integer" },
+        "completedCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] },
+        "suspensionReason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "businessType", "phoneE164", "bio", "experienceYears", "categoryIds", "coverageAreaIds", "available", "workingDays", "workingHoursLabel", "verificationStatus", "phoneVerified", "identityChecked", "qualificationChecked", "ratingAvg", "reviewCount", "completedCount", "status", "createdAt", "updatedAt"]
+    },
+    "Service": {
+      "title": "Service",
+      "description": "Service offered by a provider with explicit PKR pricing type.",
+      "type": "object",
+      "properties": {
+        "providerId": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "title": { "type": "string" },
+        "titleUr": { "type": "string" },
+        "description": { "type": "string" },
+        "priceType": { "type": "string", "enum": ["FIXED", "STARTING_FROM", "QUOTE_REQUIRED"] },
+        "priceMinPkr": { "type": "integer" },
+        "priceMaxPkr": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["providerId", "categoryId", "title", "description", "priceType", "priceMinPkr", "priceMaxPkr", "active", "createdAt", "updatedAt"]
+    },
+    "Booking": {
+      "title": "Booking",
+      "description": "Transactional service booking between customer and provider.",
+      "type": "object",
+      "properties": {
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "providerId": { "type": "string" },
+        "providerName": { "type": "string" },
+        "serviceId": { "type": "string" },
+        "serviceTitle": { "type": "string" },
+        "areaId": { "type": "string" },
+        "areaLabel": { "type": "string" },
+        "addressInstructions": { "type": "string" },
+        "issueDescription": { "type": "string" },
+        "paymentMethod": { "type": "string", "enum": ["CASH_ON_DELIVERY", "DIRECT_TRANSFER_AGREED"] },
+        "paymentChannel": { "type": "string", "description": "CASH, CARD, JAZZCASH, EASYPAISA, or BANK_TRANSFER" },
+        "paymentReference": { "type": "string", "description": "TID / sender reference for direct transfers" },
+        "paymentReceiptMediaId": { "type": "string", "description": "Optional media_assets ID of payment receipt screenshot" },
+        "estimatedPricePkr": { "type": "integer" },
+        "preferredAtText": { "type": "string" },
+        "proposedAtText": { "type": "string" },
+        "status": { "type": "string", "enum": ["REQUESTED", "ACCEPTED", "TIME_PROPOSED", "IN_PROGRESS", "COMPLETED", "DECLINED", "CANCELLED", "DISPUTED"] },
+        "idempotencyKey": { "type": "string" },
+        "reviewed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["customerId", "customerName", "customerPhone", "providerId", "providerName", "serviceId", "serviceTitle", "areaId", "areaLabel", "addressInstructions", "issueDescription", "paymentMethod", "estimatedPricePkr", "preferredAtText", "status", "idempotencyKey", "reviewed", "createdAt", "updatedAt"]
+    },
+    "BookingEvent": {
+      "title": "BookingEvent",
+      "description": "Append-only status change event for a booking.",
+      "type": "object",
+      "properties": {
+        "bookingId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "providerId": { "type": "string" },
+        "oldStatus": { "type": "string" },
+        "newStatus": { "type": "string" },
+        "actorId": { "type": "string" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bookingId", "customerId", "providerId", "oldStatus", "newStatus", "actorId", "note", "createdAt"]
+    },
+    "BookingMessage": {
+      "title": "BookingMessage",
+      "description": "Real-time chat message or shared Mardan location card scoped to booking participants.",
+      "type": "object",
+      "properties": {
+        "bookingId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "providerId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "messageType": { "type": "string", "enum": ["TEXT", "LOCATION"] },
+        "locationLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bookingId", "customerId", "providerId", "senderId", "senderName", "text", "messageType", "createdAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Verified customer review tied 1:1 to a completed booking.",
+      "type": "object",
+      "properties": {
+        "bookingId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "providerId": { "type": "string" },
+        "rating": { "type": "integer" },
+        "comment": { "type": "string" },
+        "moderationStatus": { "type": "string", "enum": ["VISIBLE", "HIDDEN"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bookingId", "customerId", "customerName", "providerId", "rating", "comment", "moderationStatus", "createdAt", "updatedAt"]
+    },
+    "Complaint": {
+      "title": "Complaint",
+      "description": "Support complaint linked to a booking or provider.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string" },
+        "reporterName": { "type": "string" },
+        "bookingId": { "type": "string" },
+        "providerId": { "type": "string" },
+        "reason": { "type": "string" },
+        "description": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "IN_REVIEW", "RESOLVED", "DISMISSED"] },
+        "resolution": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "reporterName", "reason", "description", "status", "createdAt", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app notification record scoped to recipient userId.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "actorId": { "type": "string" },
+        "type": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "relatedId": { "type": "string" },
+        "readFlag": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "actorId", "type", "title", "body", "readFlag", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only admin moderation and verification audit record.",
+      "type": "object",
+      "properties": {
+        "actorId": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "action": { "type": "string" },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorId", "actorEmail", "action", "entityType", "entityId", "note", "createdAt"]
+    },
+    "Withdrawal": {
+      "title": "Withdrawal",
+      "description": "Provider payout / withdrawal request via JazzCash, EasyPaisa, or Bank Transfer.",
+      "type": "object",
+      "properties": {
+        "providerId": { "type": "string" },
+        "amountPkr": { "type": "integer" },
+        "feePkr": { "type": "integer" },
+        "netAmountPkr": { "type": "integer" },
+        "method": { "type": "string", "enum": ["JAZZCASH", "EASYPAISA", "BANK_TRANSFER"] },
+        "accountLabel": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "PAID", "REJECTED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["providerId", "amountPkr", "feePkr", "netAmountPkr", "method", "accountLabel", "status", "createdAt", "updatedAt"]
+    },
+    "LinkedDevice": {
+      "title": "LinkedDevice",
+      "description": "Authenticated primary mobile device session with remote revocation and token family support.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "deviceName": { "type": "string" },
+        "deviceType": { "type": "string", "enum": ["mobile"] },
+        "userAgent": { "type": "string" },
+        "location": { "type": "string" },
+        "ipAddress": { "type": "string" },
+        "tokenFamilyId": { "type": "string" },
+        "revoked": { "type": "boolean" },
+        "lastActiveAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "deviceName", "deviceType", "userAgent", "location", "ipAddress", "tokenFamilyId", "revoked", "lastActiveAt", "createdAt", "updatedAt"]
+    },
+    "SecurityAuditLog": {
+      "title": "SecurityAuditLog",
+      "description": "Per-user security audit trail for logins, phone OTP events, session revocations, and token reuse alerts.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "eventType": { "type": "string", "enum": ["LOGIN_SUCCESS", "PHONE_OTP_SENT", "PHONE_OTP_FAILED", "DEVICE_REVOKED", "ALL_DEVICES_REVOKED", "TOKEN_REUSE_DETECTED", "OTP_FAILED", "ACCOUNT_DELETED"] },
+        "deviceId": { "type": "string" },
+        "ipAddress": { "type": "string" },
+        "metadata": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "eventType", "deviceId", "ipAddress", "metadata", "createdAt"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Compressed image stored as Base64 for avatars, KYC verification, or booking payment receipts.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "recipientId": { "type": "string" },
+        "purpose": { "type": "string", "enum": ["AVATAR", "KYC", "RECEIPT"] },
+        "relatedId": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "base64Data": { "type": "string" },
+        "byteSize": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "purpose", "mimeType", "base64Data", "byteSize", "createdAt"]
+    },
+    "FcmToken": {
+      "title": "FcmToken",
+      "description": "Device Firebase Cloud Messaging registration token scoped to a user.",
+      "type": "object",
+      "properties": {
+        "token": { "type": "string" },
+        "platform": { "type": "string", "enum": ["android"] },
+        "deviceName": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["token", "platform", "deviceName", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private user account profiles with role, language, and Mardan area preferences."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Service categories managed by admin."
+    },
+    "/areas/{areaId}": {
+      "schema": { "$ref": "#/entities/Area" },
+      "description": "Mardan pilot service areas."
+    },
+    "/providers/{providerId}": {
+      "schema": { "$ref": "#/entities/Provider" },
+      "description": "Provider profiles keyed by provider UID."
+    },
+    "/providers/{providerId}/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/Service" },
+      "description": "Services offered by a provider."
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/Booking" },
+      "description": "Customer-provider booking records."
+    },
+    "/bookings/{bookingId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/BookingEvent" },
+      "description": "Append-only status change timeline for each booking."
+    },
+    "/bookings/{bookingId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/BookingMessage" },
+      "description": "Customer-provider real-time chat messages for a booking."
+    },
+    "/reviews/{bookingId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "One review per completed booking."
+    },
+    "/complaints/{complaintId}": {
+      "schema": { "$ref": "#/entities/Complaint" },
+      "description": "Customer/provider support complaints."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Per-user in-app notifications."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable admin action audit trail."
+    },
+    "/withdrawals/{withdrawalId}": {
+      "schema": { "$ref": "#/entities/Withdrawal" },
+      "description": "Provider withdrawal / payout requests scoped to provider UID."
+    },
+    "/users/{userId}/fcm_tokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/FcmToken" },
+      "description": "FCM push notification registration tokens owned by the user."
+    },
+    "/linked_devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/LinkedDevice" },
+      "description": "Linked primary mobile sessions scoped to userId."
+    },
+    "/security_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/SecurityAuditLog" },
+      "description": "Security activity feed scoped to userId."
+    },
+    "/media_assets/{assetId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Access-controlled compressed JPEG media assets for avatars, KYC, and payment receipts."
+    }
+  }
+}
