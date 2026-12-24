@@ -115,6 +115,7 @@ import com.example.data.model.MardanArea
 import com.example.data.model.PriceType
 import com.example.data.model.ProviderProfile
 import com.example.data.model.ProviderService
+import com.example.data.model.Review
 import com.example.data.model.ServiceCategory
 import com.example.data.model.VerificationStatus
 import com.example.ui.theme.BrandError
@@ -172,7 +173,8 @@ fun ProviderDashboardScreen(
         if (lang == AppLanguage.UR) it.nameUr else it.nameEn
     } ?: MadadStrings.navServices.get(lang)
     val primaryArea = areas.firstOrNull { it.id in provider.coverageAreaIds }?.let {
-        if (lang == AppLanguage.UR) it.nameUr else it.nameEn
+        val areaName = if (lang == AppLanguage.UR) it.nameUr else it.nameEn
+        "$areaName, ${com.example.core.LocationHelper.cityDisplayName(it.city, lang)}"
     } ?: MadadStrings.defaultCityMardan.get(lang)
 
     val verificationStatus = VerificationStatus.fromRaw(provider.verificationStatus)
@@ -769,6 +771,7 @@ fun ProviderBookingsTabScreen(
     lang: AppLanguage,
     areas: List<MardanArea> = emptyList(),
     bookingsState: UiState<List<Booking>>,
+    reviews: List<Review> = emptyList(),
     onBackToDashboard: () -> Unit = {},
     onBookingTransition: (booking: Booking, newStatus: BookingStatus, note: String, proposedAtText: String?) -> Unit,
     onOpenChat: (Booking) -> Unit = {},
@@ -1247,29 +1250,35 @@ fun ProviderBookingsTabScreen(
                         text = "${reviewTarget.customerName} • ${reviewTarget.serviceTitle}",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                     )
-                    if (reviewTarget.reviewed) {
+                    val matchingReview = remember(reviews, reviewTarget.id) {
+                        reviews.firstOrNull { it.bookingId == reviewTarget.id }
+                    }
+                    if (matchingReview != null) {
+                        val stars = matchingReview.rating.coerceIn(1L, 5L).toInt()
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            repeat(5) {
+                            repeat(5) { idx ->
                                 Icon(
                                     imageVector = Icons.Rounded.Star,
                                     contentDescription = null,
-                                    tint = BrandWarning,
+                                    tint = if (idx < stars) BrandWarning else MaterialTheme.colorScheme.outlineVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "5.0",
+                                text = "$stars.0",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                             )
                         }
-                        Text(
-                            text = "\"${MadadStrings.reviewSampleComment.get(lang)}\"",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic)
-                        )
+                        if (matchingReview.comment.isNotBlank()) {
+                            Text(
+                                text = "\"${matchingReview.comment}\"",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic)
+                            )
+                        }
                     } else {
                         Text(
                             text = MadadStrings.reviewPendingNote.get(lang),

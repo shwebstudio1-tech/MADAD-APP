@@ -61,6 +61,81 @@ object MadadStrings {
     val signInButton = LocalizedText("Sign In", "سائن ان کریں")
     val signUpButton = LocalizedText("Sign Up", "اکاؤنٹ بنائیں")
     val signInWithGoogle = LocalizedText("Continue with Google", "گوگل کے ساتھ جاری رکھیں")
+    val continueWithGoogleInstant = LocalizedText(
+        "Continue with Google",
+        "Google کے ساتھ جاری رکھیں"
+    )
+    val roleSelectTitle = LocalizedText(
+        "How would you like to continue?",
+        "آپ کیسے جاری رکھنا چاہتے ہیں؟"
+    )
+    val roleSelectSubtitle = LocalizedText(
+        "Choose your account type to get started with MADAD.",
+        "مدد شروع کرنے کے لیے اپنا اکاؤنٹ منتخب کریں۔"
+    )
+    val continueAsBuyerTitle = LocalizedText(
+        "Continue as Service Buyer",
+        "سروس خریدار کے طور پر جاری رکھیں"
+    )
+    val continueAsBuyerSubtitle = LocalizedText(
+        "Find & book trusted local technicians near you",
+        "اپنے قریب قابلِ اعتماد ہنر مند تلاش کریں اور بک کریں"
+    )
+    val continueAsProviderTitle = LocalizedText(
+        "Continue as Service Provider",
+        "سروس پرووائیڈر کے طور پر جاری رکھیں"
+    )
+    val continueAsProviderSubtitle = LocalizedText(
+        "Register, verify your ID card & receive customer jobs",
+        "رجسٹر کریں، شناختی کارڈ کی تصدیق کریں اور کام حاصل کریں"
+    )
+    val googleOtpStepTitle = LocalizedText(
+        "Verify Your Phone (OTP)",
+        "اپنے فون کی تصدیق کریں (OTP)"
+    )
+    val googleOtpStepSubtitle = LocalizedText(
+        "Google sign-in succeeded. Please verify your mobile number with a 6-digit SMS OTP to secure your account.",
+        "گوگل لاگ ان ہو گیا ہے۔ اکاؤنٹ کی حفاظت کے لیے اپنا موبائل نمبر 6 ہندسوں کے OTP سے تصدیق کریں۔"
+    )
+    val continueWithoutSmsFallback = LocalizedText(
+        "Continue for now (Verify SMS later)",
+        "ابھی جاری رکھیں (OTP بعد میں تصدیق کریں)"
+    )
+    val serviceBuyerBadge = LocalizedText("Service Buyer", "سروس خریدار")
+    val serviceProviderBadge = LocalizedText("Service Provider", "سروس پرووائیڈر")
+    val buyerLoginTitle = LocalizedText("Buyer Sign In", "خریدار لاگ ان")
+    val buyerSignUpTitle = LocalizedText("Create Buyer Account", "خریدار اکاؤنٹ بنائیں")
+    val buyerLoginSubtitle = LocalizedText(
+        "Sign in to find & book trusted local experts.",
+        "اپنے قریب قابلِ اعتماد ماہرین بک کرنے کے لیے سائن ان کریں۔"
+    )
+    val buyerSignUpSubtitle = LocalizedText(
+        "Create your account to book services fast.",
+        "آسانی سے سروس بک کرنے کے لیے نیا اکاؤنٹ بنائیں۔"
+    )
+    val providerPortalTitle = LocalizedText("Provider Portal", "پرووائیڈر پورٹل")
+    val providerRegisterTitle = LocalizedText("Provider Verification", "پرووائیڈر تصدیق")
+    val providerPortalSubtitle = LocalizedText(
+        "Sign in with ID card or email to manage your jobs.",
+        "اپنے کام سنبھالنے کے لیے شناختی کارڈ یا ای میل سے لاگ ان کریں۔"
+    )
+    val providerRegisterSubtitle = LocalizedText(
+        "Complete account, CNIC & photo verification before entering.",
+        "ایپ میں داخل ہونے سے پہلے اکاؤنٹ، شناختی کارڈ اور تصویر تصدیق مکمل کریں۔"
+    )
+    val providerTabSignIn = LocalizedText("Sign In", "لاگ ان")
+    val providerTabRegister = LocalizedText("Register & Verify", "رجسٹر اور تصدیق")
+    val providerStepAccount = LocalizedText("1. Account", "1. اکاؤنٹ")
+    val providerStepDetails = LocalizedText("2. CNIC & Info", "2. کارڈ اور تفصیل")
+    val providerStepPhotos = LocalizedText("3. ID Photo", "3. تصویر تصدیق")
+    val providerStartVerificationCta = LocalizedText(
+        "Create Account & Verify ID",
+        "اکاؤنٹ بنائیں اور تصدیق مکمل کریں"
+    )
+    val providerPreparingVerification = LocalizedText(
+        "Loading provider verification...",
+        "پرووائیڈر تصدیق لوڈ ہو رہی ہے..."
+    )
     val continueWithPhone = LocalizedText("Continue with Phone", "فون نمبر کے ساتھ جاری رکھیں")
     val phoneAuthTitle = LocalizedText("Continue with Phone", "فون نمبر سے لاگ ان")
     val phoneAuthSubtitle = LocalizedText(
@@ -77,8 +152,8 @@ object MadadStrings {
     val changePhoneBtn = LocalizedText("Change Phone Number", "فون نمبر تبدیل کریں")
     val invalidOtpError = LocalizedText("Enter a valid 6-digit OTP code.", "درست 6 ہندسوں کا OTP کوڈ درج کریں۔")
     val phoneAuthSecurityNote = LocalizedText(
-        "Protected by SMS rate-limiting (max 3 requests / 10 min) and 15-min lockout after 5 failed attempts.",
-        "اسپام سے تحفظ: 10 منٹ میں زیادہ سے زیادہ 3 کوڈ اور 5 غلط کوششوں پر 15 منٹ لاک آؤٹ فعال ہے۔"
+        "SMS OTP requires Firebase Phone Auth (Blaze plan, SHA-1/SHA-256 & +92 region enabled). If SMS does not arrive, use Continue with Google.",
+        "SMS OTP کے لیے Firebase Phone Auth (Blaze پلان، SHA-1/SHA-256 اور +92 ریجن) فعال ہونا ضروری ہے۔ کوڈ نہ آئے تو Google سے فوری لاگ ان کریں۔"
     )
     val dontHaveAccount = LocalizedText("Don't have an account?", "اکاؤنٹ نہیں ہے؟")
     val alreadyHaveAccount = LocalizedText("Already have an account?", "پہلے سے اکاؤنٹ موجود ہے؟")
@@ -86,32 +161,32 @@ object MadadStrings {
     val signInLink = LocalizedText("Sign In", "سائن ان کریں")
     val verifyEmailTitle = LocalizedText("Verify Your Email", "اپنی ای میل کی تصدیق کریں")
     val verifyEmailSubtitle = LocalizedText(
-        "We sent a verification link to your email address. Open your inbox (or spam folder) and click the link to activate your MADAD account.",
-        "ہم نے آپ کے ای میل ایڈریس پر تصدیقی لنک بھیج دیا ہے۔ براہ کرم اپنا ان باکس (یا اسپیم فولڈر) کھولیں اور مدد اکاؤنٹ فعال کرنے کے لیے لنک پر کلک کریں۔"
+        "Firebase sends a verification link (not a 6-digit OTP). Check your Inbox, Spam, or Promotions folder and tap the link to activate your account.",
+        "فائر بیس 6 ہندسوں کا OTP نہیں بلکہ تصدیقی لنک بھیجتا ہے۔ اپنا ان باکس، اسپیم یا پروموشنز فولڈر کھول کر لنک پر کلک کریں۔"
     )
     val iveVerifiedContinue = LocalizedText("I've Verified — Continue", "تصدیق ہو گئی — جاری رکھیں")
     val resendVerification = LocalizedText("Resend Verification Email", "تصدیقی ای میل دوبارہ بھیجیں")
+    val resendEmailInPrefix = LocalizedText("Resend Email in ", "دوبارہ بھیجنے میں وقت: ")
     val emailNotVerifiedYet = LocalizedText(
-        "Your email is not verified yet. Please open the link sent to your inbox first.",
-        "آپ کی ای میل ابھی تصدیق نہیں ہوئی۔ براہ کرم پہلے ای میل میں موجود لنک پر کلک کریں۔"
+        "Your email is not verified yet. Open the link in your Inbox/Spam first, or use Continue with Google.",
+        "آپ کی ای میل ابھی تصدیق نہیں ہوئی۔ پہلے ان باکس/اسپیم میں لنک کھولیں یا گوگل سے فوری لاگ ان کریں۔"
     )
     val verificationResentNote = LocalizedText(
-        "Verification link sent again. Please check your inbox.",
-        "تصدیقی ای میل دوبارہ بھیج دی گئی ہے۔ براہ کرم ان باکس چیک کریں۔"
+        "Verification link sent again. Check your Inbox, Spam, or Promotions folder.",
+        "تصدیقی ای میل دوبارہ بھیج دی گئی ہے۔ ان باکس، اسپیم یا پروموشنز فولڈر چیک کریں۔"
+    )
+    val verificationInitialFailedNote = LocalizedText(
+        "Account created, but the email link could not be sent yet. Wait a moment and tap Resend, or use Continue with Google.",
+        "اکاؤنٹ بن گیا ہے مگر تصدیقی لنک ابھی نہیں جا سکا۔ تھوڑی دیر بعد دوبارہ بھیجیں یا گوگل سے فوری لاگ ان کریں۔"
     )
     val useAnotherAccount = LocalizedText("Use Another Account", "دوسرا اکاؤنٹ استعمال کریں")
-    val enterDemoMode = LocalizedText("Demo Mode (No Login)", "ڈیمو موڈ (بغیر لاگ ان)")
-    val demoModeShort = LocalizedText("Demo Mode", "ڈیمو موڈ")
-    val demoModeBannerLabel = LocalizedText("Demo Mode • Testing Only", "ڈیمو موڈ • صرف ٹیسٹنگ")
-    val exitDemoButton = LocalizedText("Exit Demo / Login", "ڈیمو بند / لاگ ان")
-    val demoUserName = LocalizedText("Mardan Demo Tester", "مردان ڈیمو ٹیسٹر")
     val heroIllustrationDesc = LocalizedText("Pakistan map and landmark illustration", "پاکستان کا نقشہ اور مینارِ پاکستان")
 
     val signOutButton = LocalizedText("Sign Out", "لاگ آؤٹ")
     val foundationReadyTitle = LocalizedText("Signed in to MADAD", "مدد میں سائن ان مکمل")
     val foundationReadyBody = LocalizedText(
-        "Welcome & Login screens are live with Google Sign-In and Firestore sync. Send the next screen design when ready.",
-        "ویلکم اور لاگ ان اسکرینز گوگل سائن ان اور فائر اسٹور کے ساتھ فعال ہیں۔ اگلی اسکرین کا ڈیزائن بھیجیں۔"
+        "Your account is verified and synced across Pakistan.",
+        "آپ کا اکاؤنٹ تصدیق شدہ اور سنک ہے۔"
     )
     val languageLabel = LocalizedText("Language / زبان", "زبان / Language")
     val darkModeLabel = LocalizedText("Dark Mode", "ڈارک موڈ")
@@ -126,9 +201,9 @@ object MadadStrings {
     val navBookings = LocalizedText("Bookings", "بکنگز")
     val navProfile = LocalizedText("Profile", "پروفائل")
 
-    val defaultCityMardan = LocalizedText("Mardan", "مردان")
-    val allMardanAreas = LocalizedText("All Mardan Areas", "پورا مردان")
-    val selectAreaTitle = LocalizedText("Select Your Area in Mardan", "مردان میں اپنا علاقہ منتخب کریں")
+    val defaultCityMardan = LocalizedText("Pakistan", "پاکستان", "پاکستان")
+    val allMardanAreas = LocalizedText("All Cities", "تمام شہر", "ټول ښارونه")
+    val selectAreaTitle = LocalizedText("Select Your City & Area", "اپنا شہر اور علاقہ منتخب کریں", "خپل ښار او سیمه وټاکئ")
     val notificationsTitle = LocalizedText("Notifications", "اطلاعات")
     val noNotificationsYet = LocalizedText("No notifications yet.", "ابھی کوئی اطلاع نہیں ہے۔")
     val searchPlaceholder = LocalizedText("Search for any service...", "کوئی بھی سروس تلاش کریں...")
@@ -154,11 +229,11 @@ object MadadStrings {
     val applyFilters = LocalizedText("Apply", "لاگو کریں")
 
     val allCategoriesOption = LocalizedText("All", "سب")
-    val matchingProvidersTitle = LocalizedText("Local Providers in Mardan", "مردان کے مقامی ماہرین")
+    val matchingProvidersTitle = LocalizedText("Local Providers Near You", "آپ کے قریب مقامی ماہرین")
     val noProvidersInAreaTitle = LocalizedText("No providers listed here yet", "یہاں ابھی کوئی ماہر دستیاب نہیں")
     val noProvidersInAreaSubtitle = LocalizedText(
-        "Pilot providers in Mardan are being onboarded. Try clearing filters or checking another area.",
-        "مردان کے پائلٹ ماہرین شامل کیے جا رہے ہیں۔ فلٹر صاف کریں یا دوسرا علاقہ منتخب کریں۔"
+        "Providers across Pakistan are being onboarded. Try clearing filters or checking another city.",
+        "پورے پاکستان سے ماہرین شامل کیے جا رہے ہیں۔ فلٹر صاف کریں یا دوسرا شہر منتخب کریں۔"
     )
     val verifiedBadgeLabel = LocalizedText("Verified", "تصدیق شدہ")
     val availableNowLabel = LocalizedText("Available", "دستیاب")
@@ -167,8 +242,8 @@ object MadadStrings {
     val myBookingsTitle = LocalizedText("My Bookings", "میری بکنگز")
     val noBookingsTitle = LocalizedText("No bookings yet", "ابھی کوئی بکنگ نہیں ہے")
     val noBookingsSubtitle = LocalizedText(
-        "Explore local services in Mardan to submit your first booking request.",
-        "اپنی پہلی بکنگ کے لیے مردان کی مقامی خدمات دیکھیں۔"
+        "Explore local services across Pakistan to submit your first booking request.",
+        "اپنی پہلی بکنگ کے لیے پاکستان بھر کی مقامی خدمات دیکھیں۔"
     )
     val browseServicesCta = LocalizedText("Browse Services", "خدمات دیکھیں")
 
@@ -177,7 +252,7 @@ object MadadStrings {
     val roleCustomerLabel = LocalizedText("Customer", "کسٹمر")
     val roleProviderLabel = LocalizedText("Provider", "پرووائیڈر")
     val roleAdminBadge = LocalizedText("Admin Access", "ایڈمن رسائی")
-    val areaSettingLabel = LocalizedText("Mardan Area", "مردان کا علاقہ")
+    val areaSettingLabel = LocalizedText("City / Area", "شہر / علاقہ", "ښار / سیمه")
 
     // Become a Service Provider (Left Screen)
     val becomeProviderTitle = LocalizedText("Become a\nService Provider", "سروس پرووائیڈر\nبنیں")
@@ -186,21 +261,76 @@ object MadadStrings {
         "مدد پر اپنا کام بڑھائیں اور مزید کسٹمرز حاصل کریں"
     )
     val businessTypeIndividual = LocalizedText("Individual", "انفرادی")
-    val businessTypeBusiness = LocalizedText("Business", "کاروبار")
-    val phoneNumberLabel = LocalizedText("Phone Number (+92 300 1234567)", "فون نمبر (+92 300 1234567)")
+    val individualProviderBadge = LocalizedText("Individual Service Provider", "انفرادی سروس پرووائیڈر")
+    val fullNamePlaceholder = LocalizedText("Enter your full name", "اپنا پورا نام درج کریں")
+    val phoneNumberLabel = LocalizedText("Phone Number (e.g. 03XX-XXXXXXX)", "فون نمبر (مثلاً 03XX-XXXXXXX)")
+    val providerEmailLabel = LocalizedText("Provider Email Address", "پرووائیڈر ای میل ایڈریس")
+    val providerEmailPlaceholder = LocalizedText("Enter your email address", "اپنا ای میل ایڈریس درج کریں")
+    val invalidProviderEmailError = LocalizedText("Please enter a valid email address.", "براہ کرم درست ای میل ایڈریس درج کریں۔")
     val selectProfessionLabel = LocalizedText("Choose your profession", "اپنا پیشہ منتخب کریں")
-    val selectCoverageLocationLabel = LocalizedText("Select coverage areas in Mardan", "مردان کے علاقے منتخب کریں")
-    val experienceYearsLabel = LocalizedText("Years of Experience (e.g. 5)", "تجربہ (سالوں میں، مثلاً 5)")
+    val professionOtherOption = LocalizedText("Other", "دیگر")
+    val customProfessionLabel = LocalizedText("Specify Your Profession", "اپنا پیشہ لکھیں")
+    val customProfessionPlaceholder = LocalizedText("e.g. Tailor, Welder, Solar Installer", "مثلاً درزی، ویلڈر، سولر ٹیکنیشن")
+    val enterCustomProfessionError = LocalizedText("Please specify your profession.", "براہ کرم اپنا پیشہ درج کریں۔")
+    val selectCoverageLocationLabel = LocalizedText("Select coverage cities & areas", "سروس کے شہر اور علاقے منتخب کریں")
+    val experienceYearsTitle = LocalizedText("Years of Experience (Optional)", "تجربہ (سالوں میں، اختیاری)")
+    val experienceYearsLabel = LocalizedText("e.g. 5 (Optional)", "مثلاً 5 (اختیاری)")
     val shortBioLabel = LocalizedText("Short Bio / Skills", "مختصر تعارف / مہارت")
+    val identityVerificationSectionTitle = LocalizedText("ID Card Verification & Login", "شناختی کارڈ تصدیق اور لاگ ان")
+    val identityVerificationSectionSubtitle = LocalizedText(
+        "Required for complete account verification and provider login.",
+        "مکمل اکاؤنٹ تصدیق اور پرووائیڈر لاگ ان کے لیے لازمی ہے۔"
+    )
+    val cnicNumberLabel = LocalizedText("CNIC / ID Card Number (13 digits)", "شناختی کارڈ (CNIC) نمبر (13 ہندسے)")
+    val cnicPlaceholder = LocalizedText("XXXXX-XXXXXXX-X", "XXXXX-XXXXXXX-X")
+    val invalidCnicError = LocalizedText("Please enter a valid 13-digit CNIC / ID card number.", "براہ کرم درست 13 ہندسوں کا شناختی کارڈ نمبر درج کریں۔")
+    val dobLabel = LocalizedText("Date of Birth (DOB)", "تاریخِ پیدائش")
+    val dobPlaceholder = LocalizedText("Tap to select Date of Birth", "تاریخِ پیدائش منتخب کریں")
+    val invalidDobError = LocalizedText("Please select your Date of Birth (must be 18+).", "براہ کرم درست تاریخِ پیدائش منتخب کریں (کم از کم 18 سال)۔")
+    val providerPasswordLabel = LocalizedText("Create Provider Password", "پرووائیڈر لاگ ان پاس ورڈ بنائیں")
+    val providerPasswordUpdateLabel = LocalizedText("New Password (Optional)", "نیا پاس ورڈ (اختیاری)")
+    val providerConfirmPasswordLabel = LocalizedText("Confirm Password", "پاس ورڈ کی تصدیق کریں")
+    val providerPasswordHelper = LocalizedText(
+        "Use at least 8 characters with letters and numbers for ID card login.",
+        "شناختی کارڈ لاگ ان کے لیے کم از کم 8 حروف اور اعداد استعمال کریں۔"
+    )
+    val passwordMismatchError = LocalizedText("Passwords do not match.", "پاس ورڈ آپس میں نہیں مل رہے۔")
+    val kycIdentityRequiredError = LocalizedText(
+        "Please enter your 13-digit CNIC number, Date of Birth, and upload both CNIC & Profile photos.",
+        "براہ کرم 13 ہندسوں کا شناختی کارڈ نمبر، تاریخِ پیدائش اور شناختی کارڈ و پروفائل تصویر مکمل کریں۔"
+    )
+    val providerCnicLoginButton = LocalizedText("Provider Login (ID Card)", "پرووائیڈر لاگ ان (شناختی کارڈ)")
+    val providerCnicLoginTitle = LocalizedText("Provider Login", "پرووائیڈر لاگ ان")
+    val providerCnicLoginSubtitle = LocalizedText(
+        "Sign in with your verified CNIC / ID Card number and password.",
+        "اپنے شناختی کارڈ نمبر اور پاس ورڈ سے لاگ ان کریں۔"
+    )
+    val providerCnicLoginCta = LocalizedText("Login as Provider", "پرووائیڈر کے طور پر لاگ ان کریں")
+    val providerCnicNotFoundError = LocalizedText(
+        "No provider ID card found on this device. Register as a Service Provider first or sign in with Google/Email/Phone.",
+        "اس ڈیوائس پر یہ شناختی کارڈ رجسٹرڈ نہیں ملا۔ پہلے سروس پرووائیڈر بنیں یا Google/Email/Phone سے لاگ ان کریں۔"
+    )
+    val providerCnicWrongPasswordError = LocalizedText(
+        "Incorrect password. Please try again.",
+        "پاس ورڈ غلط ہے۔ دوبارہ کوشش کریں۔"
+    )
+    val providerCnicLockedPrefix = LocalizedText(
+        "Too many failed attempts. Please wait ",
+        "بہت زیادہ غلط کوششیں۔ براہ کرم انتظار کریں "
+    )
+    val providerCnicVerifiedCloudPrompt = LocalizedText(
+        "ID card & password verified! Complete cloud sign-in with your linked account below to open your live dashboard.",
+        "شناختی کارڈ اور پاس ورڈ تصدیق ہو گئے! لائیو ڈیش بورڈ کھولنے کے لیے نیچے لنکڈ اکاؤنٹ سے سائن ان مکمل کریں۔"
+    )
     val providerTermsAgreePrefix = LocalizedText("I agree to MADAD Provider Terms & Privacy Policy", "میں مدد کی شرائط اور رازداری کی پالیسی سے متفق ہوں")
     val registerAsProviderCta = LocalizedText("Register as Provider", "پرووائیڈر بنیں")
     val saveProviderProfileCta = LocalizedText("Save & Continue", "محفوظ کریں اور جاری رکھیں")
     val professionPickerTitle = LocalizedText("Select Professions", "پیشے منتخب کریں")
-    val areaPickerMultiTitle = LocalizedText("Select Mardan Coverage Areas", "مردان میں کام کے علاقے منتخب کریں")
+    val areaPickerMultiTitle = LocalizedText("Select Coverage Cities & Areas", "کام کے شہر اور علاقے منتخب کریں")
     val doneButton = LocalizedText("Done", "مکمل")
     val acceptTermsError = LocalizedText("Please agree to MADAD Provider Terms first.", "براہ کرم پہلے شرائط و ضوابط سے اتفاق کریں۔")
     val selectProfessionError = LocalizedText("Please select at least one profession.", "براہ کرم کم از کم ایک پیشہ منتخب کریں۔")
-    val selectAreaError = LocalizedText("Please select at least one Mardan area.", "براہ کرم کم از کم ایک علاقہ منتخب کریں۔")
+    val selectAreaError = LocalizedText("Please select at least one city/area.", "براہ کرم کم از کم ایک علاقہ منتخب کریں۔")
 
     // Provider Verification / KYC (Middle Screen)
     val providerVerificationTitle = LocalizedText("Provider Verification", "پرووائیڈر تصدیق")
@@ -229,7 +359,7 @@ object MadadStrings {
     )
     val kycHelpTitle = LocalizedText("KYC Verification Guide", "تصدیقی رہنمائی")
     val kycHelpBody = LocalizedText(
-        "Upload clear photos of your valid CNIC, a recent headshot, and any trade certificate or shop card. Admin reviews submissions for Mardan within 24 hours.",
+        "Upload clear photos of your valid CNIC, a recent headshot, and any trade certificate or shop card. Our team reviews submissions across Pakistan within 24 hours.",
         "واضح شناختی کارڈ، حالیہ تصویر، اور کام کا سرٹیفکیٹ یا دکان کارڈ شامل کریں۔ ایڈمن 24 گھنٹوں میں جائزہ لیتا ہے۔"
     )
     val attachedBadge = LocalizedText("Attached", "منسلک")
@@ -260,8 +390,8 @@ object MadadStrings {
     val recentBookingsTitle = LocalizedText("Recent Bookings", "حالیہ بکنگز")
     val noProviderBookingsTitle = LocalizedText("No booking requests yet", "ابھی کوئی بکنگ درخواست نہیں")
     val noProviderBookingsSubtitle = LocalizedText(
-        "Once customers in Mardan book your services, requests will appear here.",
-        "جب مردان کے کسٹمرز آپ کی سروس بک کریں گے تو یہاں نظر آئیں گی۔"
+        "Once customers book your services in your city, requests will appear here.",
+        "جب کسٹمرز آپ کے شہر میں سروس بک کریں گے تو یہاں نظر آئیں گی۔"
     )
     val acceptBookingBtn = LocalizedText("Accept", "قبول کریں")
     val declineBookingBtn = LocalizedText("Decline", "مسترد کریں")
@@ -284,14 +414,22 @@ object MadadStrings {
     val deleteServiceDesc = LocalizedText("Delete service", "سروس حذف کریں")
     val noServicesYetTitle = LocalizedText("No services added yet", "ابھی کوئی سروس شامل نہیں")
     val noServicesYetSubtitle = LocalizedText(
-        "Add transparent PKR pricing so Mardan customers can book you easily.",
-        "مردان کے کسٹمرز کے لیے شفاف قیمتوں کے ساتھ سروس شامل کریں۔"
+        "Add transparent PKR pricing so customers across Pakistan can book you easily.",
+        "کسٹمرز کے لیے شفاف قیمتوں کے ساتھ سروس شامل کریں۔"
     )
     val providerOnboardingCardTitle = LocalizedText("Earn with MADAD", "مدد کے ساتھ کمائیں")
     val providerOnboardingCardSubtitle = LocalizedText(
-        "Switch your account to a verified Mardan service provider.",
-        "اپنے اکاؤنٹ کو تصدیق شدہ مردان سروس پرووائیڈر میں تبدیل کریں۔"
+        "Switch your account to a verified Pakistan service provider.",
+        "اپنے اکاؤنٹ کو تصدیق شدہ سروس پرووائیڈر میں تبدیل کریں۔"
     )
+    val providerDashboardTitle = LocalizedText("Provider Dashboard", "پرووائیڈر ڈیش بورڈ")
+    val providerDashboardSubtitle = LocalizedText(
+        "Manage jobs, services, schedule & wallet earnings.",
+        "کام، سروسز، اوقات اور والیٹ آمدنی منظم کریں۔"
+    )
+    val joinNowCta = LocalizedText("Join Now", "شامل ہوں")
+    val openDashboardCta = LocalizedText("Open", "کھولیں")
+    val providerModeBadge = LocalizedText("PROVIDER MODE", "پرووائیڈر موڈ")
 
     // Provider Wallet Screen (Left Screen)
     val navWallet = LocalizedText("Wallet", "والیٹ")
@@ -307,7 +445,7 @@ object MadadStrings {
     val bookingEarningLabel = LocalizedText("Booking Earning", "بکنگ کی آمدنی")
     val withdrawalDebitLabel = LocalizedText("Withdrawal", "رقم نکلوائی")
     val noTransactionsYet = LocalizedText("No completed earnings or withdrawals yet.", "ابھی کوئی مکمل آمدنی یا لین دین موجود نہیں۔")
-    val noChartDataNote = LocalizedText("Complete bookings to see weekly Mardan earnings.", "ہفتہ وار آمدنی دیکھنے کے لیے بکنگز مکمل کریں۔")
+    val noChartDataNote = LocalizedText("Complete bookings to see weekly earnings.", "ہفتہ وار آمدنی دیکھنے کے لیے بکنگز مکمل کریں۔")
 
     // Withdrawal Request Screen (Middle Screen)
     val withdrawalRequestTitle = LocalizedText("Withdrawal Request", "رقم نکلوانے کی درخواست")
@@ -325,7 +463,7 @@ object MadadStrings {
     val orDividerLabel = LocalizedText("OR", "یا")
     val instantPayoutsTitle = LocalizedText("Instant Withdrawals", "فوری ادائیگی")
     val instantPayoutsSubtitle = LocalizedText(
-        "Transfer directly to JazzCash, EasyPaisa, or Mardan bank accounts",
+        "Transfer directly to JazzCash, EasyPaisa, or Pakistani bank accounts",
         "براہِ راست جاز کیش، ایزی پیسہ یا بینک اکاؤنٹ میں وصول کریں"
     )
     val transactionsSecureNote = LocalizedText(
@@ -363,12 +501,8 @@ object MadadStrings {
     val issueDescriptionLabel = LocalizedText("Issue Details", "کام کی تفصیل")
     val updateBookingStatusTitle = LocalizedText("Update Booking Status", "بکنگ اسٹیٹس تبدیل کریں")
     val filterBookingsTitle = LocalizedText("Filter Bookings", "بکنگز فلٹر کریں")
-    val allAreasFilterLabel = LocalizedText("All Mardan Areas", "مردان کے تمام علاقے")
+    val allAreasFilterLabel = LocalizedText("All Cities", "تمام شہر")
     val reviewDialogTitle = LocalizedText("Customer Feedback", "کسٹمر کا ریویو")
-    val reviewSampleComment = LocalizedText(
-        "Clean and timely work in Mardan. Pricing matched the agreed estimate.",
-        "مردان میں وقت پر اور عمدہ کام کیا گیا، قیمت بالکل مناسب تھی۔"
-    )
     val reviewPendingNote = LocalizedText(
         "Job completed! Customer rating will appear here once submitted.",
         "کام مکمل ہو گیا ہے! کسٹمر کی جانب سے ریویو جمع ہوتے ہی یہاں نظر آئے گا۔"
@@ -405,7 +539,7 @@ object MadadStrings {
     val totalAmountLabel = LocalizedText("Total Amount", "کل رقم")
     val confirmBookingCta = LocalizedText("Confirm Booking", "بکنگ کنفرم کریں")
     val infoSafeFooter = LocalizedText("Your information is safe with us", "آپ کی معلومات ہمارے پاس محفوظ ہیں")
-    val bookingPolicyTitle = LocalizedText("Mardan Pilot Booking Policy", "مردان پائلٹ بکنگ پالیسی")
+    val bookingPolicyTitle = LocalizedText("MADAD Booking Policy", "مدد بکنگ پالیسی")
     val bookingPolicyBody = LocalizedText(
         "Your street landmark is shared only with the provider you select. You can cancel or reschedule before the work begins.",
         "آپ کا مکمل پتہ صرف منتخب کردہ ماہر کے ساتھ شیئر کیا جاتا ہے۔ کام شروع ہونے سے پہلے آپ بکنگ منسوخ یا وقت تبدیل کر سکتے ہیں۔"
@@ -421,10 +555,10 @@ object MadadStrings {
     val payBankSubtitle = LocalizedText("Direct bank transfer / IBFT", "براہِ راست بینک ٹرانسفر")
     val payCodTitle = LocalizedText("Cash on Delivery", "کیش آن ڈیلیوری")
     val payCodSubtitle = LocalizedText("Pay after service is completed", "کام مکمل ہونے کے بعد نقد ادائیگی")
-    val promoCodeHint = LocalizedText("Enter Promo Code (MADAD20)", "پرومو کوڈ درج کریں (MADAD20)")
+    val promoCodeHint = LocalizedText("Enter Promo Code", "پرومو کوڈ درج کریں")
     val applyPromoBtn = LocalizedText("Apply", "لاگو کریں")
     val promoAppliedMsg = LocalizedText("Promo applied! Discount added.", "پرومو کوڈ لاگو ہو گیا! رعایت شامل کر دی گئی۔")
-    val promoInvalidMsg = LocalizedText("Try MADAD20 or MADAD10 for pilot discount.", "پائلٹ رعایت کے لیے MADAD20 یا MADAD10 آزمائیں۔")
+    val promoInvalidMsg = LocalizedText("Invalid promo code. Please check and try again.", "غلط پرومو کوڈ ہے۔ براہِ کرم دوبارہ چیک کریں۔")
     val proceedToPayCta = LocalizedText("Proceed to Pay", "بکنگ مکمل کریں")
 
     val bookingSuccessTitle = LocalizedText("Booking Successful!", "بکنگ کامیاب ہو گئی!")
@@ -446,13 +580,13 @@ object MadadStrings {
     val quickIssueService = LocalizedText("Full inspection & service", "مکمل معائنہ اور سروس")
 
     // Location Selection Screen (#5)
-    val selectYourLocationTitle = LocalizedText("Select Your Location", "اپنا علاقہ منتخب کریں")
-    val selectYourLocationSubtitle = LocalizedText("Find the best services near you", "اپنے قریب بہترین خدمات تلاش کریں")
+    val selectYourLocationTitle = LocalizedText("Select Your City & Location", "اپنا شہر اور علاقہ منتخب کریں")
+    val selectYourLocationSubtitle = LocalizedText("Find trusted services in major cities across Pakistan", "پاکستان کے تمام بڑے شہروں میں بہترین خدمات تلاش کریں")
     val currentLocationLabel = LocalizedText("Current Location", "موجودہ مقام")
-    val searchAreaPlaceholder = LocalizedText("Search Mardan area...", "مردان کا علاقہ تلاش کریں...")
-    val popularAreasTitle = LocalizedText("Popular Mardan Areas", "مردان کے مشہور علاقے")
+    val searchAreaPlaceholder = LocalizedText("Search city or area (e.g. Lahore, Pindi, DHA)...", "شہر یا علاقہ تلاش کریں (مثلاً لاہور، پشاور، کراچی)...")
+    val popularAreasTitle = LocalizedText("Major Cities & Areas", "بڑے شہر اور مشہور علاقے")
     val confirmLocationCta = LocalizedText("Confirm Location", "مقام کی تصدیق کریں")
-    val locationUpdatedToast = LocalizedText("Mardan area updated", "مردان کا علاقہ اپڈیٹ ہو گیا")
+    val locationUpdatedToast = LocalizedText("City & area updated", "شہر اور علاقہ اپڈیٹ ہو گیا")
 
     // My Bookings & Booking Tracking (#11 & #12)
     val manageBookingsSubtitle = LocalizedText("Manage your bookings and track status", "اپنی بکنگز دیکھیں اور لائیو اسٹیٹس ٹریک کریں")
@@ -469,7 +603,7 @@ object MadadStrings {
     val timelineConfirmedTitle = LocalizedText("Booking Confirmed", "بکنگ کی تصدیق")
     val timelineConfirmedSubtitle = LocalizedText("Request logged and shared with provider", "درخواست محفوظ ہو کر ماہر کو بھیج دی گئی")
     val timelineOnTheWayTitle = LocalizedText("Provider on the Way", "ماہر راستے میں ہے")
-    val timelineOnTheWayEta = LocalizedText("Arriving in ~15 min • Live Mardan route", "تقریباً 15 منٹ میں آمد • مردان روٹ")
+    val timelineOnTheWayEta = LocalizedText("Arriving in ~15 min • Live route", "تقریباً 15 منٹ میں آمد • لائیو روٹ")
     val timelineLiveBadge = LocalizedText("Live", "لائیو")
     val timelineDistanceLabel = LocalizedText("2.5 km away", "2.5 کلومیٹر دور")
     val timelineInProgressTitle = LocalizedText("Service In Progress", "کام جاری ہے")
@@ -492,7 +626,7 @@ object MadadStrings {
     val callUserDesc = LocalizedText("Call", "کال کریں")
     val typeMessagePlaceholder = LocalizedText("Type a message...", "پیغام لکھیں...")
     val sendMessageDesc = LocalizedText("Send message", "پیغام بھیجیں")
-    val shareLocationChip = LocalizedText("Share Mardan Area", "مردان علاقہ شیئر کریں")
+    val shareLocationChip = LocalizedText("Share Location", "مقام شیئر کریں")
     val sharedLocationTitle = LocalizedText("Shared Location", "شیئر کردہ مقام")
     val viewOnMapBtn = LocalizedText("View on Map", "نقشے پر دیکھیں")
     val noMessagesYetNote = LocalizedText("Send a message to coordinate arrival time and landmark.", "آمد کا وقت اور گلی کا پتہ طے کرنے کے لیے پیغام بھیجیں۔")
@@ -550,22 +684,27 @@ object MadadStrings {
     )
     val deleteAccountFinalCta = LocalizedText("Permanently Delete", "مستقل حذف کریں")
     val accountDeletedToast = LocalizedText("Your account has been deleted.", "آپ کا اکاؤنٹ حذف کر دیا گیا ہے۔")
-    val deleteAccountDemoBlocked = LocalizedText(
-        "Demo mode does not own a cloud account. Sign in to manage real account deletion.",
-        "ڈیمو موڈ میں کوئی کلاؤڈ اکاؤنٹ موجود نہیں۔"
-    )
     val recentLoginRequiredError = LocalizedText(
         "For your security, please sign out and sign in again before deleting your account.",
         "سیکیورٹی کے لیے براہ کرم دوبارہ لاگ ان کر کے اکاؤنٹ حذف کریں۔"
     )
 
     // Real GPS, Maps, Push Notifications, Cloud Media, Payments & Payouts
-    val detectGpsAreaBtn = LocalizedText("Detect My GPS Location", "GPS لوکیشن تلاش کریں")
+    val detectGpsAreaBtn = LocalizedText("My GPS", "میرا GPS")
+    val pickOnMapBtn = LocalizedText("Pick on Map", "نقشے پر چنیں")
+    val fullMapBtn = LocalizedText("Full Map", "مکمل نقشہ")
+    val mapPickerTitle = LocalizedText("Pin Location in App", "ایپ کے اندر مقام چنیں")
+    val mapPickerHint = LocalizedText(
+        "Drag or tap the map to place the pin at your exact spot",
+        "نقشہ کھسکائیں یا ٹیپ کر کے پن اپنی درست جگہ پر رکھیں"
+    )
+    val confirmThisLocationBtn = LocalizedText("Set This Location", "یہ مقام سیٹ کریں")
+    val locatingAddressLabel = LocalizedText("Finding address...", "پتہ تلاش کیا جا رہا ہے...")
     val gpsDetectingLabel = LocalizedText("Fetching live GPS coordinates...", "لائیو GPS لوکیشن حاصل کی جا رہی ہے...")
     val openInMapsBtn = LocalizedText("Open in Maps", "گوگل میپس میں کھولیں")
     val gpsPermissionDeniedNote = LocalizedText(
-        "Location permission denied — you can still pick any Mardan area below.",
-        "لوکیشن کی اجازت نہیں دی گئی — آپ نیچے سے کوئی بھی مردان علاقہ منتخب کر سکتے ہیں۔"
+        "Location permission denied — you can still pick any city & area below.",
+        "لوکیشن کی اجازت نہیں دی گئی — آپ نیچے سے کوئی بھی شہر اور علاقہ منتخب کر سکتے ہیں۔"
     )
     val enablePushAlertsTitle = LocalizedText("Enable Device Push Alerts", "موبائل پش الرٹس آن کریں")
     val enablePushAlertsSubtitle = LocalizedText(
@@ -581,8 +720,8 @@ object MadadStrings {
     val attachReceiptBtn = LocalizedText("Attach Receipt Image", "رسید کی تصویر منسلک کریں")
     val receiptAttachedBadge = LocalizedText("Receipt Attached", "رسید منسلک ہو گئی")
     val transferInstructionsNote = LocalizedText(
-        "Send payment via JazzCash, EasyPaisa, Card, or Bank Transfer and enter your TID so the provider & admin can verify.",
-        "جاز کیش، ایزی پیسہ، کارڈ یا بینک ٹرانسفر سے ادائیگی کے بعد TID درج کریں تاکہ تصدیق ہو سکے۔"
+        "Send payment via JazzCash or EasyPaisa and enter your TID so the provider & admin can verify.",
+        "جاز کیش یا ایزی پیسہ سے ادائیگی کے بعد TID درج کریں تاکہ تصدیق ہو سکے۔"
     )
     val invalidTidError = LocalizedText(
         "Enter a valid Transaction ID or sender reference (at least 5 characters).",
@@ -645,14 +784,14 @@ object MadadStrings {
     val helpSupportTitle = LocalizedText("Help & Support", "مدد اور سپورٹ")
     val helpSupportSubtitle = LocalizedText("FAQs, booking help & submit a ticket", "سوالات، رہنمائی اور شکایت درج کریں")
     val faqSectionTitle = LocalizedText("Frequently Asked Questions", "عام پوچھے جانے والے سوالات")
-    val contactSupportEmailTitle = LocalizedText("Email Mardan Support Team", "سپورٹ ٹیم کو ای میل کریں")
+    val contactSupportEmailTitle = LocalizedText("Email Support Team", "سپورٹ ٹیم کو ای میل کریں")
     val contactSupportEmailBtn = LocalizedText("Send Email", "ای میل بھیجیں")
     val submitTicketTitle = LocalizedText("Report an Issue / Support Ticket", "مسئلہ یا شکایت درج کریں")
     val ticketTopicLabel = LocalizedText("Topic", "موضوع")
     val ticketBookingIdLabel = LocalizedText("Booking ID (Optional)", "بکنگ آئی ڈی (اختیاری)")
     val ticketBookingIdHint = LocalizedText("e.g., MD20261208-0012", "مثلاً MD20261208-0012")
     val ticketDescriptionLabel = LocalizedText("Describe your issue", "اپنے مسئلے کی تفصیل لکھیں")
-    val ticketDescriptionHint = LocalizedText("Tell us what happened so our Mardan team can help...", "تفصیل لکھیں تاکہ ہماری ٹیم مدد کر سکے...")
+    val ticketDescriptionHint = LocalizedText("Tell us what happened so our Pakistan support team can help...", "تفصیل لکھیں تاکہ ہماری ٹیم مدد کر سکے...")
     val submitTicketBtn = LocalizedText("Submit Ticket", "ٹکٹ جمع کرائیں")
     val ticketSubmittedToast = LocalizedText("Support ticket submitted. Track status below.", "شکایت جمع ہو گئی۔ نیچے اسٹیٹس دیکھیں۔")
     val myTicketsTitle = LocalizedText("My Support Tickets", "میری جمع کردہ شکایات")
@@ -675,7 +814,7 @@ object MadadStrings {
     val workingDaysLabel = LocalizedText("Working Days", "کام کے دن", "د کار ورځې")
     val workingHoursLabel = LocalizedText("Working Hours", "کام کے اوقات", "د کار ساعتونه")
     val acceptingBookingsLabel = LocalizedText("Accepting New Bookings", "نئی بکنگز قبول کریں", "نوي بکینګونه منل")
-    val acceptingBookingsSub = LocalizedText("Show your profile as online in Mardan searches", "مردان کی تلاش میں آن لائن نظر آئیں", "د مردان په لټون کې آنلاین ښکاره شئ")
+    val acceptingBookingsSub = LocalizedText("Show your profile as online in city searches", "اپنے شہر کی تلاش میں آن لائن نظر آئیں", "په خپل ښار کې آنلاین ښکاره شئ")
 
     // Reviews & Ratings
     val reviewsRatingsTitle = LocalizedText("Reviews & Ratings", "ریویوز اور ریٹنگز", "نظرونه او درجه بندي")
@@ -740,7 +879,7 @@ object MadadStrings {
     val clearCacheSub = LocalizedText("Free up storage", "اسٹوریج خالی کریں", "ذخیره خالي کړئ")
     val cacheClearedToast = LocalizedText("App cache cleared.", "ایپ کیش صاف کر دی گئی۔", "د اپلیکیشن حافظه پاکه شوه.")
     val aboutAppTitle = LocalizedText("About App", "ایپ کے بارے میں", "د اپلیکیشن په اړه")
-    val aboutAppSubtitle = LocalizedText("A Smarter Mardan, Trusted Services", "مضبوط مردان، قابل اعتماد خدمات", "هوښیار مردان، باوري خدمات")
+    val aboutAppSubtitle = LocalizedText("A Smarter Pakistan, Trusted Services", "مضبوط پاکستان، قابل اعتماد خدمات", "هوښیار پاکستان، باوري خدمات")
     val resetSettingsBtn = LocalizedText("Reset Settings", "سیٹنگز ری سیٹ کریں", "تنظیمات بیا تنظیم کړئ")
     val resetSettingsConfirmTitle = LocalizedText("Reset App Settings?", "سیٹنگز ری سیٹ کریں؟", "تنظیمات بیا تنظیم کړئ؟")
     val resetSettingsConfirmBody = LocalizedText(
@@ -765,18 +904,18 @@ object MadadStrings {
     val appVersionLabel = LocalizedText("App Version", "ایپ ورژن", "د اپلیکیشن نسخه")
     val latestBadge = LocalizedText("Latest", "تازہ ترین", "وروستۍ")
     val developedByLabel = LocalizedText("Developed By", "تیار کردہ", "جوړ شوی د")
-    val developedByValue = LocalizedText("MADAD Team • Mardan", "مدد ٹیم • مردان", "د مدد ټیم • مردان")
+    val developedByValue = LocalizedText("MADAD Team • Pakistan", "مدد ٹیم • پاکستان", "د مدد ټیم • پاکستان")
     val contactUsLabel = LocalizedText("Contact Us", "ہم سے رابطہ", "موږ سره اړیکه")
     val websiteLabel = LocalizedText("Platform Coverage", "سروس کوریج", "د خدماتو سیمه")
-    val websiteValue = LocalizedText("Mardan, KPK, Pakistan", "مردان، کے پی کے، پاکستان", "مردان، پښتونخوا، پاکستان")
-    val madeWithLoveFooter = LocalizedText("Made with ❤️ in Mardan, Pakistan", "مردان، پاکستان کے لیے محبت سے بنایا گیا", "د مردان، پاکستان لپاره په مینه جوړ شوی")
+    val websiteValue = LocalizedText("Major Cities Across Pakistan", "پاکستان کے تمام بڑے شہر", "د پاکستان ټول لوی ښارونه")
+    val madeWithLoveFooter = LocalizedText("Made with ❤️ in Pakistan", "پاکستان کے لیے محبت سے بنایا گیا", "د پاکستان لپاره په مینه جوړ شوی")
 
     // Home v2 Carousel, 4x2 More tile & 24/7 Support Card
     val moreCategoryLabel = LocalizedText("More", "مزید", "نور")
     val support24x7Title = LocalizedText("24/7 Support", "24/7 سپورٹ", "۲۴/۷ مرسته")
     val support24x7Subtitle = LocalizedText("We are here to help you anytime", "ہم ہر وقت مدد کے لیے موجود ہیں", "موږ هر وخت ستاسو مرستې ته چمتو یو")
     val supportHeroHeadline = LocalizedText("Always Here\nto Help You", "ہر وقت\nآپ کی مدد کے لیے", "هر وخت\nستاسو مرستې ته")
-    val supportHeroTagline = LocalizedText("Direct help for Mardan bookings", "مردان بکنگز کے لیے فوری رہنمائی", "د مردان بکینګ لپاره سمدستي مرسته")
+    val supportHeroTagline = LocalizedText("Direct help for bookings across Pakistan", "پاکستان بھر کی بکنگز کے لیے فوری رہنمائی", "په ټول پاکستان کې د بکینګ مرسته")
     val getHelpCta = LocalizedText("Get Help", "مدد حاصل کریں", "مرسته ترلاسه کړئ")
     val promoCodeBadge = LocalizedText("Code: MADAD20", "کوڈ: MADAD20", "کوډ: MADAD20")
 

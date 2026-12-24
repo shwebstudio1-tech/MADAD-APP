@@ -15,6 +15,7 @@ import com.example.data.model.BookingEvent
 import com.example.data.model.BookingMessage
 import com.example.data.model.BookingMessageType
 import com.example.data.model.BookingStatus
+import com.example.data.model.BusinessType
 import com.example.data.model.Complaint
 import com.example.data.model.ComplaintStatus
 import com.example.data.model.DeviceType
@@ -226,23 +227,22 @@ class MarketplaceRepository(
                     ServiceCategory(id = "carpenter", slug = "carpenter", nameEn = "Carpenter", nameUr = "بڑھئی", iconKey = "carpenter", sortOrder = 5),
                     ServiceCategory(id = "cleaner", slug = "cleaner", nameEn = "Cleaner", nameUr = "صفائی والا", iconKey = "cleaning_services", sortOrder = 6),
                     ServiceCategory(id = "home_tutor", slug = "home-tutor", nameEn = "Home Tutor", nameUr = "ہوم ٹیوٹر", iconKey = "school", sortOrder = 7),
-                    ServiceCategory(id = "painter", slug = "painter", nameEn = "Painter", nameUr = "پینٹر", iconKey = "format_paint", sortOrder = 8)
+                    ServiceCategory(id = "painter", slug = "painter", nameEn = "Painter", nameUr = "پینٹر", iconKey = "format_paint", sortOrder = 8),
+                    ServiceCategory(id = "other", slug = "other", nameEn = "Other", nameUr = "دیگر", iconKey = "more_horiz", sortOrder = 9)
                 )
                 categories.forEach { cat ->
                     batch.set(db.collection("categories").document(cat.id), cat.toCreateMap())
                 }
             }
             if (existingAreas.isEmpty) {
-                val areas = listOf(
-                    MardanArea(id = "sheikh_maltoon", city = "Mardan", nameEn = "Sheikh Maltoon Town", nameUr = "شیخ ملتون ٹاؤن", sortOrder = 1),
-                    MardanArea(id = "par_hoti", city = "Mardan", nameEn = "Par Hoti", nameUr = "پار ہوتی", sortOrder = 2),
-                    MardanArea(id = "city_bazaar", city = "Mardan", nameEn = "City Bazaar", nameUr = "سٹی بازار", sortOrder = 3),
-                    MardanArea(id = "baghdada", city = "Mardan", nameEn = "Baghdada", nameUr = "بغدادہ", sortOrder = 4),
-                    MardanArea(id = "gujar_garhi", city = "Mardan", nameEn = "Gujar Garhi", nameUr = "گجر گڑھی", sortOrder = 5),
-                    MardanArea(id = "college_chowk", city = "Mardan", nameEn = "College Chowk / Bank Road", nameUr = "کالج چوک / بینک روڈ", sortOrder = 6),
-                    MardanArea(id = "takht_bhai_road", city = "Mardan", nameEn = "Takht Bhai Road", nameUr = "تخت بھائی روڈ", sortOrder = 7)
-                )
-                areas.forEach { area ->
+                com.example.core.LocationHelper.PAKISTAN_AREA_COORDS.forEachIndexed { idx, c ->
+                    val area = MardanArea(
+                        id = c.areaId,
+                        city = c.city,
+                        nameEn = c.nameEn,
+                        nameUr = c.nameUr,
+                        sortOrder = (idx + 1).toLong()
+                    )
                     batch.set(db.collection("areas").document(area.id), area.toCreateMap())
                 }
             }
@@ -310,28 +310,36 @@ class MarketplaceRepository(
         )
     }
 
-    suspend fun registerOrUpdateProvider(profile: ProviderProfile): Result<Unit> {
+    suspend fun registerOrUpdateProvider(
+        profile: ProviderProfile,
+        providerEmail: String = ""
+    ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val docPath = "providers/$uid"
+        val cleanEmail = providerEmail.trim().take(120)
         return try {
             val docRef = db.collection("providers").document(uid)
             val existing = docRef.get().await()
             val batch = db.batch()
+            val userUpdates = buildMap<String, Any> {
+                put("providerEnabled", true)
+                put("activeRole", UserRole.PROVIDER.value)
+                if (cleanEmail.isNotBlank()) {
+                    put("email", cleanEmail)
+                }
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
             if (!existing.exists()) {
-                val created = profile.copy(userId = uid)
-                batch.set(docRef, created.toCreateMap())
-                batch.update(
-                    db.collection("users").document(uid),
-                    mapOf(
-                        "providerEnabled" to true,
-                        "activeRole" to UserRole.PROVIDER.value,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+                val created = profile.copy(
+                    userId = uid,
+                    businessType = BusinessType.INDIVIDUAL.value
                 )
+                batch.set(docRef, created.toCreateMap())
+                batch.update(db.collection("users").document(uid), userUpdates)
             } else {
                 val updates = buildMap<String, Any> {
                     put("displayName", profile.displayName.take(60))
-                    put("businessType", profile.businessType)
+                    put("businessType", BusinessType.INDIVIDUAL.value)
                     put("phoneE164", profile.phoneE164.take(20))
                     put("bio", profile.bio.take(500))
                     put("experienceYears", profile.experienceYears.coerceIn(0L, 60L))
@@ -343,6 +351,7 @@ class MarketplaceRepository(
                     put("updatedAt", FieldValue.serverTimestamp())
                 }
                 batch.update(docRef, updates)
+                batch.update(db.collection("users").document(uid), userUpdates)
             }
             batch.commit().await()
             Result.success(Unit)
@@ -1378,7 +1387,7 @@ class MarketplaceRepository(
                     deviceName = deviceName.ifBlank { "Android Mobile" }.take(80),
                     deviceType = DeviceType.MOBILE.value,
                     userAgent = userAgent.ifBlank { "MADAD Android" }.take(240),
-                    location = location.ifBlank { "Mardan, PK" }.take(100),
+                    location = location.ifBlank { "Pakistan" }.take(100),
                     ipAddress = "Primary Device",
                     tokenFamilyId = "fam_${MobileSessionSecurity.generateSecureToken(16)}",
                     revoked = false

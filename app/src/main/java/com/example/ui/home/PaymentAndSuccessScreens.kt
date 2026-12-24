@@ -71,6 +71,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -101,6 +102,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.AppLanguage
 import com.example.core.MadadStrings
+import com.example.core.MediaStorageHelper
 import com.example.core.PaymentValidationHelper
 import com.example.data.model.PaymentMethod
 import com.example.data.model.ProviderProfile
@@ -113,6 +115,7 @@ import com.example.ui.theme.BrandSecondary
 import com.example.ui.theme.BrandWarning
 import com.example.ui.theme.HomeBannerStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class PaymentChoice(
@@ -120,10 +123,8 @@ private enum class PaymentChoice(
     val badgeText: String,
     val accent: Color
 ) {
-    CARD(PaymentMethod.DIRECT_TRANSFER_AGREED, "VISA", Color(0xFF1D4ED8)),
     JAZZCASH(PaymentMethod.DIRECT_TRANSFER_AGREED, "Jazz", Color(0xFFD97706)),
     EASYPAISA(PaymentMethod.DIRECT_TRANSFER_AGREED, "ep", Color(0xFF059669)),
-    BANK_TRANSFER(PaymentMethod.DIRECT_TRANSFER_AGREED, "IBFT", Color(0xFF2563EB)),
     CASH_ON_DELIVERY(PaymentMethod.CASH_ON_DELIVERY, "COD", Color(0xFF10B981))
 }
 
@@ -146,6 +147,7 @@ fun PaymentMethodScreen(
 ) {
     BackHandler(enabled = !isBusy, onBack = onBack)
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var selectedChoice by rememberSaveable { mutableStateOf(PaymentChoice.CASH_ON_DELIVERY) }
     var promoInput by rememberSaveable { mutableStateOf("") }
     var appliedDiscountPercent by rememberSaveable { mutableIntStateOf(0) }
@@ -159,23 +161,22 @@ fun PaymentMethodScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            receiptUriString = uri.toString()
             localValidationError = null
+            scope.launch {
+                val cached = MediaStorageHelper.copyPickedImageToTempCache(context, uri)
+                receiptUriString = (cached ?: uri).toString()
+            }
         }
     }
 
     val parsedReceiptUri = remember(receiptUriString) {
-        receiptUriString?.let { Uri.parse(it) }?.takeIf { MadadStrings.isSafeContentUri(it) }
+        receiptUriString?.let { Uri.parse(it) }?.takeIf {
+            MadadStrings.isSafeContentUri(it) || MediaStorageHelper.isAppOwnedCacheFileUri(context, it)
+        }
     }
     val receiptThumbnail by produceState<ImageBitmap?>(initialValue = null, parsedReceiptUri) {
         value = if (parsedReceiptUri != null) {
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    context.contentResolver.openInputStream(parsedReceiptUri)?.use { stream ->
-                        BitmapFactory.decodeStream(stream)?.asImageBitmap()
-                    }
-                }.getOrNull()
-            }
+            MediaStorageHelper.decodePreviewBitmap(context, parsedReceiptUri, maxDimension = 256)
         } else null
     }
 
@@ -307,10 +308,8 @@ fun PaymentMethodScreen(
                                     return@Button
                                 }
                                 val label = when (selectedChoice) {
-                                    PaymentChoice.CARD -> MadadStrings.payCardTitle.en
                                     PaymentChoice.JAZZCASH -> MadadStrings.methodJazzCash.en
                                     PaymentChoice.EASYPAISA -> MadadStrings.methodEasyPaisa.en
-                                    PaymentChoice.BANK_TRANSFER -> MadadStrings.methodBankTransfer.en
                                     PaymentChoice.CASH_ON_DELIVERY -> MadadStrings.payCodTitle.en
                                 }
                                 onSubmitBooking(
@@ -427,73 +426,51 @@ fun PaymentMethodScreen(
             }
             }
 
-            // Payment Choices
-            item {
-            PaymentOptionCard(
-                title = MadadStrings.payCardTitle.get(lang),
-                subtitle = MadadStrings.payCardSubtitle.get(lang),
-                badgeText = PaymentChoice.CARD.badgeText,
-                accent = PaymentChoice.CARD.accent,
-                icon = Icons.Outlined.CreditCard,
-                selected = selectedChoice == PaymentChoice.CARD,
-                onClick = {
-                    selectedChoice = PaymentChoice.CARD
-                    localValidationError = null
-                },
-                testTag = "payment_option_card"
-            )
-            PaymentOptionCard(
-                title = MadadStrings.methodJazzCash.get(lang),
-                subtitle = MadadStrings.payJazzCashSubtitle.get(lang),
-                badgeText = PaymentChoice.JAZZCASH.badgeText,
-                accent = PaymentChoice.JAZZCASH.accent,
-                icon = Icons.Outlined.AccountBalanceWallet,
-                selected = selectedChoice == PaymentChoice.JAZZCASH,
-                onClick = {
-                    selectedChoice = PaymentChoice.JAZZCASH
-                    localValidationError = null
-                },
-                testTag = "payment_option_jazzcash"
-            )
-            PaymentOptionCard(
-                title = MadadStrings.methodEasyPaisa.get(lang),
-                subtitle = MadadStrings.payEasyPaisaSubtitle.get(lang),
-                badgeText = PaymentChoice.EASYPAISA.badgeText,
-                accent = PaymentChoice.EASYPAISA.accent,
-                icon = Icons.Outlined.AccountBalanceWallet,
-                selected = selectedChoice == PaymentChoice.EASYPAISA,
-                onClick = {
-                    selectedChoice = PaymentChoice.EASYPAISA
-                    localValidationError = null
-                },
-                testTag = "payment_option_easypaisa"
-            )
-            PaymentOptionCard(
-                title = MadadStrings.methodBankTransfer.get(lang),
-                subtitle = MadadStrings.payBankSubtitle.get(lang),
-                badgeText = PaymentChoice.BANK_TRANSFER.badgeText,
-                accent = PaymentChoice.BANK_TRANSFER.accent,
-                icon = Icons.Outlined.AccountBalance,
-                selected = selectedChoice == PaymentChoice.BANK_TRANSFER,
-                onClick = {
-                    selectedChoice = PaymentChoice.BANK_TRANSFER
-                    localValidationError = null
-                },
-                testTag = "payment_option_bank"
-            )
-            PaymentOptionCard(
-                title = MadadStrings.payCodTitle.get(lang),
-                subtitle = MadadStrings.payCodSubtitle.get(lang),
-                badgeText = PaymentChoice.CASH_ON_DELIVERY.badgeText,
-                accent = PaymentChoice.CASH_ON_DELIVERY.accent,
-                icon = Icons.Outlined.Payments,
-                selected = selectedChoice == PaymentChoice.CASH_ON_DELIVERY,
-                onClick = {
-                    selectedChoice = PaymentChoice.CASH_ON_DELIVERY
-                    localValidationError = null
-                },
-                testTag = "payment_option_cod"
-            )
+            // Payment Choices (JazzCash, EasyPaisa, Cash on Delivery)
+            item(key = "pay_jazzcash") {
+                PaymentOptionCard(
+                    title = MadadStrings.methodJazzCash.get(lang),
+                    subtitle = MadadStrings.payJazzCashSubtitle.get(lang),
+                    badgeText = PaymentChoice.JAZZCASH.badgeText,
+                    accent = PaymentChoice.JAZZCASH.accent,
+                    icon = Icons.Outlined.AccountBalanceWallet,
+                    selected = selectedChoice == PaymentChoice.JAZZCASH,
+                    onClick = {
+                        selectedChoice = PaymentChoice.JAZZCASH
+                        localValidationError = null
+                    },
+                    testTag = "payment_option_jazzcash"
+                )
+            }
+            item(key = "pay_easypaisa") {
+                PaymentOptionCard(
+                    title = MadadStrings.methodEasyPaisa.get(lang),
+                    subtitle = MadadStrings.payEasyPaisaSubtitle.get(lang),
+                    badgeText = PaymentChoice.EASYPAISA.badgeText,
+                    accent = PaymentChoice.EASYPAISA.accent,
+                    icon = Icons.Outlined.AccountBalanceWallet,
+                    selected = selectedChoice == PaymentChoice.EASYPAISA,
+                    onClick = {
+                        selectedChoice = PaymentChoice.EASYPAISA
+                        localValidationError = null
+                    },
+                    testTag = "payment_option_easypaisa"
+                )
+            }
+            item(key = "pay_cod") {
+                PaymentOptionCard(
+                    title = MadadStrings.payCodTitle.get(lang),
+                    subtitle = MadadStrings.payCodSubtitle.get(lang),
+                    badgeText = PaymentChoice.CASH_ON_DELIVERY.badgeText,
+                    accent = PaymentChoice.CASH_ON_DELIVERY.accent,
+                    icon = Icons.Outlined.Payments,
+                    selected = selectedChoice == PaymentChoice.CASH_ON_DELIVERY,
+                    onClick = {
+                        selectedChoice = PaymentChoice.CASH_ON_DELIVERY
+                        localValidationError = null
+                    },
+                    testTag = "payment_option_cod"
+                )
             }
 
             if (selectedChoice != PaymentChoice.CASH_ON_DELIVERY) {
@@ -1010,7 +987,7 @@ fun BookingSuccessScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Verified,
                                     contentDescription = null,
-                                    tint = BrandPrimary,
+                                    tint = BrandSecondary,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -1021,12 +998,6 @@ fun BookingSuccessScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = null,
-                        tint = BrandSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
                 }
             }
 

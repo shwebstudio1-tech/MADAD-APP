@@ -120,21 +120,21 @@ private val POPULAR_TOPICS = listOf(
     SupportFaqItem(
         questionEn = "How to book a service?",
         questionUr = "سروس کیسے بک کریں؟",
-        answerEn = "Pick a category on Home, choose a verified Mardan provider, select your service and preferred time, then confirm with COD or direct transfer TID.",
+        answerEn = "Pick a category on Home, choose a verified provider in your city, select your service and preferred time, then confirm with COD or direct transfer TID.",
         answerUr = "ہوم سے کیٹیگری منتخب کریں، تصدیق شدہ ماہر چنیں، وقت اور سروس منتخب کریں اور کیش یا TID سے بکنگ کنفرم کریں۔",
         icon = Icons.Outlined.EventAvailable
     ),
     SupportFaqItem(
         questionEn = "Payment methods",
         questionUr = "ادائیگی کے طریقے",
-        answerEn = "Pay Cash on Delivery (COD) after job completion, or pay via JazzCash, EasyPaisa, Card, or Bank Transfer and enter your Transaction ID (TID).",
-        answerUr = "کام مکمل ہونے پر نقد ادا کریں یا جاز کیش، ایزی پیسہ، کارڈ یا بینک ٹرانسفر کر کے TID درج کریں۔",
+        answerEn = "Pay Cash on Delivery (COD) after job completion, or pay via JazzCash or EasyPaisa and enter your Transaction ID (TID).",
+        answerUr = "کام مکمل ہونے پر نقد ادا کریں یا جاز کیش یا ایزی پیسہ سے ادائیگی کر کے TID درج کریں۔",
         icon = Icons.Outlined.CreditCard
     ),
     SupportFaqItem(
         questionEn = "Track my booking",
         questionUr = "میری بکنگ ٹریک کریں",
-        answerEn = "Open the Bookings tab and tap Track Order on any active request to follow live status updates, chat, or open the Mardan route in Maps.",
+        answerEn = "Open the Bookings tab and tap Track Order on any active request to follow live status updates, chat, or open the route in Google Maps.",
         answerUr = "بکنگز ٹیب میں کسی بھی درخواست پر Track Order دبائیں تاکہ لائیو اسٹیٹس، چیٹ اور میپ دیکھ سکیں۔",
         icon = Icons.Outlined.LocationOn
     ),
@@ -155,10 +155,10 @@ private val MARDAN_FAQS = listOf(
         answerUr = "ہر بکنگ سے پہلے متوقع قیمت دکھائی جاتی ہے۔ آپ کام مکمل ہونے پر کیش آن ڈیلیوری (COD) یا جاز کیش / ایزی پیسہ / بینک ٹرانسفر کے ذریعے TID اور رسید درج کر کے ادائیگی کر سکتے ہیں۔"
     ),
     SupportFaqItem(
-        questionEn = "How do providers get verified in Mardan?",
-        questionUr = "مردان میں ماہرین کی تصدیق کیسے ہوتی ہے؟",
-        answerEn = "Providers upload their CNIC photo, live selfie, and optional trade certificate in KYC Verification. Our Mardan admin team reviews submissions within 24 hours before issuing the Verified badge.",
-        answerUr = "ماہرین اپنا شناختی کارڈ، سیلفی اور ہنر کا سرٹیفکیٹ اپ لوڈ کرتے ہیں۔ مردان ایڈمن ٹیم 24 گھنٹے میں جائزہ لے کر تصدیق شدہ بیج دیتی ہے۔"
+        questionEn = "How do providers get verified on MADAD?",
+        questionUr = "مدد پر ماہرین کی تصدیق کیسے ہوتی ہے؟",
+        answerEn = "Providers upload their CNIC photo, live selfie, and optional trade certificate in KYC Verification. Our admin team reviews submissions within 24 hours before issuing the Verified badge.",
+        answerUr = "ماہرین اپنا شناختی کارڈ، سیلفی اور ہنر کا سرٹیفکیٹ اپ لوڈ کرتے ہیں۔ ہماری ایڈمن ٹیم 24 گھنٹے میں جائزہ لے کر تصدیق شدہ بیج دیتی ہے۔"
     ),
     SupportFaqItem(
         questionEn = "What if a technician does not arrive or there is a dispute?",
@@ -193,8 +193,8 @@ private val QUICK_GUIDES = listOf(
     GuideStep(
         "1. Book a Trusted Expert",
         "1. قابل اعتماد ماہر بک کریں",
-        "Select your Mardan area, browse a category (Plumber, Electrician, AC, Painter), pick a verified provider, and choose your preferred time.",
-        "مردان کا علاقہ منتخب کریں، کیٹیگری چنیں، تصدیق شدہ ماہر دیکھیں اور پسندیدہ وقت طے کریں۔"
+        "Select your city and area across Pakistan, browse a category (Plumber, Electrician, AC, Painter), pick a verified provider, and choose your preferred time.",
+        "اپنا شہر اور علاقہ منتخب کریں، کیٹیگری چنیں، تصدیق شدہ ماہر دیکھیں اور پسندیدہ وقت طے کریں۔"
     ),
     GuideStep(
         "2. Confirm Payment Safely",
@@ -256,7 +256,7 @@ fun HelpSupportScreen(
     fun openEmailSupport() {
         val emailIntent = Intent(Intent.ACTION_SENDTO).apply {
             data = Uri.parse("mailto:shwebstudio1@gmail.com")
-            putExtra(Intent.EXTRA_SUBJECT, "MADAD Mardan Support")
+            putExtra(Intent.EXTRA_SUBJECT, "MADAD Pakistan Support")
         }
         val ok = runCatching { context.startActivity(emailIntent) }.isSuccess
         if (!ok) {
@@ -860,16 +860,16 @@ private val PRIVACY_SECTIONS = listOf(
     LegalSection(
         titleEn = "Information We Collect",
         titleUr = "جو معلومات ہم جمع کرتے ہیں",
-        bodyEn = "MADAD collects only the profile details you provide (name, email, Mardan area, and optional phone number) to connect customers and local service providers. Photo Picker is used without scanning your gallery.",
-        bodyUr = "مدد صرف وہی پروفائل معلومات محفوظ کرتا ہے جو آپ فراہم کرتے ہیں (نام، ای میل، مردان کا علاقہ اور اختیاری فون نمبر)۔ گیلری تک مکمل رسائی نہیں لی جاتی۔",
+        bodyEn = "MADAD collects only the profile details you provide (name, email, city/area, and optional phone number) to connect customers and local service providers across Pakistan. Photo Picker is used without scanning your gallery.",
+        bodyUr = "مدد صرف وہی پروفائل معلومات محفوظ کرتا ہے جو آپ فراہم کرتے ہیں (نام، ای میل، شہر/علاقہ اور اختیاری فون نمبر)۔ گیلری تک مکمل رسائی نہیں لی جاتی۔",
         icon = Icons.Outlined.VerifiedUser,
         iconTint = BrandSecondary
     ),
     LegalSection(
         titleEn = "How We Use Your Data",
         titleUr = "ڈیٹا کا استعمال",
-        bodyEn = "Your information is used strictly to confirm bookings, match nearby Mardan neighborhoods via foreground GPS when tapped, send status updates, and resolve support tickets.",
-        bodyUr = "آپ کا ڈیٹا صرف بکنگ کی تصدیق، قریبی مردان علاقے کی تلاش، نوٹیفکیشنز اور سپورٹ کے لیے استعمال ہوتا ہے۔",
+        bodyEn = "Your information is used strictly to confirm bookings, match nearby city areas via foreground GPS when tapped, send status updates, and resolve support tickets.",
+        bodyUr = "آپ کا ڈیٹا صرف بکنگ کی تصدیق، قریبی شہر اور علاقے کی تلاش، نوٹیفکیشنز اور سپورٹ کے لیے استعمال ہوتا ہے۔",
         icon = Icons.Outlined.Settings
     ),
     LegalSection(
@@ -899,8 +899,8 @@ private val TERMS_SECTIONS = listOf(
     LegalSection(
         titleEn = "1. Acceptance of Terms",
         titleUr = "1. شرائط کی قبولیت",
-        bodyEn = "By using MADAD, you agree to these Terms and Conditions connecting customers in Mardan with independent local service providers.",
-        bodyUr = "مدد استعمال کرنے کا مطلب ہے کہ آپ ان شرائط و ضوابط سے متفق ہیں جو مردان کے صارفین اور ماہرین کو آپس میں جوڑتے ہیں۔"
+        bodyEn = "By using MADAD, you agree to these Terms and Conditions connecting customers across Pakistan with independent local service providers.",
+        bodyUr = "مدد استعمال کرنے کا مطلب ہے کہ آپ ان شرائط و ضوابط سے متفق ہیں جو پورے پاکستان کے صارفین اور ماہرین کو آپس میں جوڑتے ہیں۔"
     ),
     LegalSection(
         titleEn = "2. Use of Services",
@@ -911,13 +911,13 @@ private val TERMS_SECTIONS = listOf(
     LegalSection(
         titleEn = "3. User Responsibilities",
         titleUr = "3. صارف کی ذمہ داریاں",
-        bodyEn = "Keep your account secure, provide accurate Mardan address details and valid payment TIDs when transferring digitally, and submit truthful KYC documents if registering as a provider.",
+        bodyEn = "Keep your account secure, provide accurate city and address details and valid payment TIDs when transferring digitally, and submit truthful KYC documents if registering as a provider.",
         bodyUr = "اپنے اکاؤنٹ کو محفوظ رکھیں، درست پتہ اور ادائیگی TID فراہم کریں اور پرووائیڈر بننے کے لیے درست شناختی دستاویزات جمع کرائیں۔"
     ),
     LegalSection(
         titleEn = "4. Changes & Support",
         titleUr = "4. تبدیلیاں اور رابطہ",
-        bodyEn = "We may update these terms as the Mardan marketplace grows. For questions or disputes, open Help & Support or email shwebstudio1@gmail.com.",
+        bodyEn = "We may update these terms as the Pakistan marketplace grows. For questions or disputes, open Help & Support or email shwebstudio1@gmail.com.",
         bodyUr = "ہم وقت کے ساتھ ان شرائط کو اپڈیٹ کر سکتے ہیں۔ کسی بھی سوال یا شکایت کے لیے ہیلپ اینڈ سپورٹ یا shwebstudio1@gmail.com پر رابطہ کریں۔"
     )
 )

@@ -97,6 +97,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -136,6 +137,7 @@ import com.example.ui.theme.BrandPrimaryBright
 import com.example.ui.theme.BrandSecondary
 import com.example.ui.theme.BrandWarning
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
@@ -144,7 +146,6 @@ fun ProfileTabScreen(
     lang: AppLanguage,
     darkMode: Boolean,
     userEmail: String,
-    isDemoMode: Boolean = false,
     myProvider: ProviderProfile? = null,
     profileState: UiState<UserProfile?>,
     customerBookings: List<Booking> = emptyList(),
@@ -187,7 +188,8 @@ fun ProfileTabScreen(
         ?: userEmail.ifBlank { "MADAD User" }
     val areaObj = areas.firstOrNull { it.id == selectedAreaId }
     val areaName = areaObj?.let {
-        if (lang == AppLanguage.UR) it.nameUr else it.nameEn
+        val label = if (lang == AppLanguage.UR) it.nameUr else it.nameEn
+        "$label, ${com.example.core.LocationHelper.cityDisplayName(it.city, lang)}"
     } ?: MadadStrings.allMardanAreas.get(lang)
     val currentRole = UserRole.fromRaw(profile?.activeRole)
     val isProviderActive = currentRole == UserRole.PROVIDER && myProvider != null
@@ -349,7 +351,7 @@ fun ProfileTabScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.Verified,
                                         contentDescription = MadadStrings.verifiedBadgeLabel.get(lang),
-                                        tint = BrandPrimary,
+                                        tint = BrandSecondary,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -561,17 +563,6 @@ fun ProfileTabScreen(
                             onClick = onOpenReviews,
                             testTag = "profile_reviews_row"
                         )
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                        )
-                        ProfileMenuRow(
-                            icon = Icons.Outlined.StarOutline,
-                            iconTint = BrandWarning,
-                            title = MadadStrings.reviewsRatingsTitle.get(lang),
-                            onClick = onOpenReviews,
-                            testTag = "profile_reviews_row"
-                        )
 
                         if (myProvider == null) {
                             HorizontalDivider(
@@ -762,7 +753,14 @@ fun ProfileTabScreen(
                             Switch(
                                 checked = darkMode,
                                 onCheckedChange = onToggleDarkMode,
-                                colors = SwitchDefaults.colors(checkedTrackColor = BrandPrimary),
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = BrandPrimary,
+                                    checkedBorderColor = BrandPrimary,
+                                    uncheckedThumbColor = Color.White,
+                                    uncheckedTrackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
+                                    uncheckedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                ),
                                 modifier = Modifier.testTag("dark_mode_switch")
                             )
                         }
@@ -823,7 +821,7 @@ fun ProfileTabScreen(
                 }
             }
 
-            // Logout / Exit Demo Button matching Image 5 Panel 1
+            // Logout Button
             item {
                 OutlinedButton(
                     onClick = onSignOut,
@@ -845,16 +843,14 @@ fun ProfileTabScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (isDemoMode) MadadStrings.exitDemoButton.get(lang)
-                        else MadadStrings.signOutButton.get(lang),
+                        text = MadadStrings.signOutButton.get(lang),
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = BrandError
                     )
                 }
             }
 
-            if (!isDemoMode) {
-                item {
+            item {
                     OutlinedButton(
                         onClick = { showDeleteAccountDialog = true },
                         enabled = !deleteAccountBusy,
@@ -889,7 +885,6 @@ fun ProfileTabScreen(
                             )
                         }
                     }
-                }
             }
 
             item { Spacer(modifier = Modifier.height(12.dp)) }
@@ -1105,12 +1100,15 @@ fun EditProfileScreen(
             }
         )
     }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val placeholderNumbers = remember { setOf("+923001234567", "03001234567", "923001234567") }
     var phoneInput by rememberSaveable(userProfile?.phoneE164, myProvider?.phoneE164) {
-        mutableStateOf(
-            userProfile?.phoneE164?.takeIf { it.isNotBlank() }
-                ?: myProvider?.phoneE164?.takeIf { it.isNotBlank() }
-                ?: if (userEmail.startsWith("+")) userEmail else ""
-        )
+        val candidate = userProfile?.phoneE164?.takeIf { it.isNotBlank() }
+            ?: myProvider?.phoneE164?.takeIf { it.isNotBlank() }
+            ?: if (userEmail.startsWith("+")) userEmail else ""
+        val clean = candidate.replace(" ", "").replace("-", "")
+        mutableStateOf(if (clean in placeholderNumbers) "" else candidate)
     }
     var draftAreaId by rememberSaveable(selectedAreaId) {
         mutableStateOf(selectedAreaId.ifBlank { areas.firstOrNull()?.id ?: "sheikh_maltoon" })
@@ -1125,12 +1123,16 @@ fun EditProfileScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            onSelectLocalPhoto(uri)
+            localError = null
+            scope.launch {
+                val cached = MediaStorageHelper.copyPickedImageToTempCache(context, uri)
+                onSelectLocalPhoto(cached ?: uri)
+            }
         }
     }
 
     val selectedAreaLabel = areas.firstOrNull { it.id == draftAreaId }?.let {
-        "${if (lang == AppLanguage.UR) it.nameUr else it.nameEn}, ${MadadStrings.defaultCityMardan.get(lang)}"
+        "${if (lang == AppLanguage.UR) it.nameUr else it.nameEn}, ${com.example.core.LocationHelper.cityDisplayName(it.city, lang)}"
     } ?: MadadStrings.allMardanAreas.get(lang)
 
     val professionLabel = remember(myProvider, categories, lang) {
@@ -1368,7 +1370,7 @@ fun EditProfileScreen(
                     value = phoneInput,
                     onValueChange = { phoneInput = it; localError = null },
                     singleLine = true,
-                    placeholder = { Text(MadadStrings.phoneNumberLabel.get(lang)) },
+                    placeholder = { Text(MadadStrings.payoutAccountHint.get(lang).substringBefore(" or ")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     leadingIcon = {
                         Icon(Icons.Outlined.Phone, contentDescription = null, tint = BrandPrimary)
@@ -1463,7 +1465,7 @@ fun EditProfileScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Text(
-                                            text = "$areaTitle, ${MadadStrings.defaultCityMardan.get(lang)}",
+                                            text = "$areaTitle, ${com.example.core.LocationHelper.cityDisplayName(area.city, lang)}",
                                             fontWeight = if (area.id == draftAreaId) FontWeight.Bold else FontWeight.Normal
                                         )
                                         if (area.id == draftAreaId) {
@@ -1618,25 +1620,4 @@ private suspend fun decodeScaledUriBitmap(
     context: Context,
     uri: Uri,
     maxDimension: Int
-): ImageBitmap? = withContext(Dispatchers.IO) {
-    if (!MadadStrings.isSafeContentUri(uri)) return@withContext null
-    runCatching {
-        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, boundsOpts)
-        }
-        var sampleSize = 1
-        while (boundsOpts.outWidth / sampleSize > maxDimension ||
-            boundsOpts.outHeight / sampleSize > maxDimension
-        ) {
-            sampleSize *= 2
-        }
-        val decodeOpts = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.RGB_565
-        }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOpts)?.asImageBitmap()
-        }
-    }.getOrNull()
-}
+): ImageBitmap? = MediaStorageHelper.decodePreviewBitmap(context, uri, maxDimension)

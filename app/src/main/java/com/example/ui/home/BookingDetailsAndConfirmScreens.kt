@@ -1,6 +1,5 @@
 package com.example.ui.home
 
-import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -34,20 +33,18 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Map
-import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.SupportAgent
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -55,8 +52,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -95,6 +90,7 @@ import com.example.data.firebase.UiState
 import com.example.data.model.MardanArea
 import com.example.data.model.ProviderProfile
 import com.example.data.model.ProviderService
+import com.example.data.model.Review
 import com.example.data.model.ServiceCategory
 import com.example.data.model.VerificationStatus
 import com.example.ui.theme.BrandPrimary
@@ -130,6 +126,7 @@ fun BookingDetailsScreen(
     initialDraft: CustomerBookingDraft?,
     onBack: () -> Unit,
     onContinueToConfirm: (CustomerBookingDraft) -> Unit,
+    reviews: List<Review> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -146,35 +143,16 @@ fun BookingDetailsScreen(
         ?: areas.firstOrNull { provider.coverageAreaIds.contains(it.id) }
     val areaId = resolvedArea?.id ?: selectedAreaId.ifBlank { provider.coverageAreaIds.firstOrNull().orEmpty().ifBlank { "sheikh_maltoon" } }
     val areaLabel = resolvedArea?.let {
-        "${if (lang == AppLanguage.UR) it.nameUr else it.nameEn}, ${MadadStrings.defaultCityMardan.get(lang)}"
+        "${if (lang == AppLanguage.UR) it.nameUr else it.nameEn}, ${com.example.core.LocationHelper.cityDisplayName(it.city, lang)}"
     } ?: MadadStrings.defaultCityMardan.get(lang)
-
-    val dateOptions = remember(lang) {
-        if (lang == AppLanguage.UR) {
-            listOf("آج", "کل", "جمعہ، 11 دسمبر", "ہفتہ، 12 دسمبر")
-        } else {
-            listOf("Today", "Tomorrow", "Fri, Dec 11", "Sat, Dec 12")
-        }
-    }
-    val timeOptions = remember {
-        listOf("10:00 AM", "01:00 PM", "04:00 PM", "07:00 PM")
-    }
 
     var selectedServiceId by rememberSaveable(provider.id) {
         mutableStateOf(initialDraft?.serviceId.orEmpty())
-    }
-    var selectedDate by rememberSaveable(provider.id) {
-        mutableStateOf(initialDraft?.selectedDateLabel ?: dateOptions.first())
-    }
-    var selectedTime by rememberSaveable(provider.id) {
-        mutableStateOf(initialDraft?.selectedTimeLabel ?: timeOptions.first())
     }
     var issueText by rememberSaveable(provider.id) {
         mutableStateOf(initialDraft?.issueDescription.orEmpty())
     }
     var validationError by remember { mutableStateOf<String?>(null) }
-    var showDateMenu by remember { mutableStateOf(false) }
-    var showTimeMenu by remember { mutableStateOf(false) }
 
     LaunchedEffect(services) {
         if (services.isNotEmpty() && services.none { it.id == selectedServiceId }) {
@@ -223,23 +201,7 @@ fun BookingDetailsScreen(
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onBackground
                     )
-                    CircularHeaderIconButton(
-                        icon = Icons.Outlined.Share,
-                        contentDescription = MadadStrings.shareProviderLabel.get(lang),
-                        onClick = {
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(
-                                    Intent.EXTRA_TEXT,
-                                    "${provider.displayName} ($professionLabel) on MADAD • $areaLabel • ${MadadStrings.formatPkr(estimatedPricePkr, lang)}"
-                                )
-                            }
-                            runCatching {
-                                context.startActivity(Intent.createChooser(shareIntent, MadadStrings.shareProviderLabel.get(lang)))
-                            }
-                        },
-                        testTag = "booking_details_share_btn"
-                    )
+                    Spacer(modifier = Modifier.size(48.dp))
                 }
             }
         },
@@ -283,8 +245,8 @@ fun BookingDetailsScreen(
                                         serviceTitle = serviceTitle,
                                         serviceDescription = serviceDesc,
                                         basePricePkr = estimatedPricePkr,
-                                        selectedDateLabel = selectedDate,
-                                        selectedTimeLabel = selectedTime,
+                                        selectedDateLabel = "",
+                                        selectedTimeLabel = "",
                                         areaId = areaId,
                                         areaLabel = areaLabel,
                                         addressInstructions = initialDraft?.addressInstructions.orEmpty(),
@@ -402,7 +364,7 @@ fun BookingDetailsScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.Verified,
                                             contentDescription = MadadStrings.verifiedBadgeLabel.get(lang),
-                                            tint = BrandPrimary,
+                                            tint = BrandSecondary,
                                             modifier = Modifier.size(19.dp)
                                         )
                                     }
@@ -667,60 +629,132 @@ fun BookingDetailsScreen(
                     }
                 }
 
-                // Select Date & Time Row
-                item(key = "date_time") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = MadadStrings.selectDateAndTimeLabel.get(lang),
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                // Ratings & Reviews Card
+                item(key = "provider_reviews") {
+                    val effectiveAvg = if (reviews.isNotEmpty()) {
+                        reviews.map { it.rating.toDouble() }.average()
+                    } else {
+                        provider.ratingAvg
+                    }
+                    val effectiveCount = if (reviews.isNotEmpty()) {
+                        maxOf(reviews.size.toLong(), provider.reviewCount)
+                    } else {
+                        provider.reviewCount
+                    }
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("booking_details_reviews_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Box(modifier = Modifier.weight(1f)) {
-                                PickerPillCard(
-                                    icon = Icons.Outlined.CalendarToday,
-                                    text = selectedDate,
-                                    onClick = { showDateMenu = true },
-                                    testTag = "booking_date_picker"
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = MadadStrings.reviewsRatingsTitle.get(lang),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
-                                DropdownMenu(
-                                    expanded = showDateMenu,
-                                    onDismissRequest = { showDateMenu = false }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = BrandWarning.copy(alpha = 0.14f)
                                 ) {
-                                    dateOptions.forEach { option ->
-                                        DropdownMenuItem(
-                                            text = { Text(option) },
-                                            onClick = {
-                                                selectedDate = option
-                                                showDateMenu = false
-                                            }
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Star,
+                                            contentDescription = null,
+                                            tint = BrandWarning,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = String.format(Locale.US, "%.1f (%d)", effectiveAvg, effectiveCount),
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
                             }
 
-                            Box(modifier = Modifier.weight(1f)) {
-                                PickerPillCard(
-                                    icon = Icons.Outlined.AccessTime,
-                                    text = selectedTime,
-                                    onClick = { showTimeMenu = true },
-                                    testTag = "booking_time_picker"
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                val filledStars = effectiveAvg.toInt().coerceIn(0, 5)
+                                repeat(5) { idx ->
+                                    Icon(
+                                        imageVector = if (idx < filledStars) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                        contentDescription = null,
+                                        tint = BrandWarning,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (effectiveCount > 0) {
+                                        String.format(Locale.US, "%d reviews", effectiveCount)
+                                    } else {
+                                        MadadStrings.noReviewsYet.get(lang)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                DropdownMenu(
-                                    expanded = showTimeMenu,
-                                    onDismissRequest = { showTimeMenu = false }
-                                ) {
-                                    timeOptions.forEach { option ->
-                                        DropdownMenuItem(
-                                            text = { Text(option) },
-                                            onClick = {
-                                                selectedTime = option
-                                                showTimeMenu = false
+                            }
+
+                            if (reviews.isNotEmpty()) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                                reviews.take(3).forEachIndexed { index, rev ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = rev.customerName.ifBlank { "Customer" },
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                                                val r = rev.rating.toInt().coerceIn(1, 5)
+                                                repeat(5) { s ->
+                                                    Icon(
+                                                        imageVector = if (s < r) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                                        contentDescription = null,
+                                                        tint = BrandWarning,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
                                             }
-                                        )
+                                        }
+                                        if (rev.comment.isNotBlank()) {
+                                            Text(
+                                                text = rev.comment,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 3,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    if (index < reviews.take(3).lastIndex) {
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
                                     }
                                 }
                             }
@@ -888,300 +922,331 @@ fun BookingConfirmationScreen(
                 modifier = Modifier
                     .widthIn(max = 600.dp)
                     .fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 item(key = "confirm_provider_card") {
-            // Provider Summary Card
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(CircleShape)
-                            .background(BrandPrimary.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center
+                    // Provider Summary Card (clearly labeled, soft blue tint, single green verified badge)
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, BrandPrimary.copy(alpha = 0.25f)),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(
-                            imageVector = categoryVisual.icon,
-                            contentDescription = null,
-                            tint = BrandPrimary,
-                            modifier = Modifier.size(28.dp)
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                            MaterialTheme.colorScheme.surface
+                                        )
+                                    )
+                                )
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = BrandPrimary.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = MadadStrings.roleProviderLabel.get(lang).uppercase(Locale.US),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 0.8.sp
+                                    ),
+                                    color = BrandPrimary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(54.dp)
+                                        .clip(CircleShape)
+                                        .background(BrandPrimary.copy(alpha = 0.16f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = categoryVisual.icon,
+                                        contentDescription = null,
+                                        tint = BrandPrimary,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = draft.provider.displayName,
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 17.sp
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (draft.provider.verificationStatus == VerificationStatus.VERIFIED.value) {
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Icon(
+                                                imageVector = Icons.Rounded.Verified,
+                                                contentDescription = MadadStrings.verifiedBadgeLabel.get(lang),
+                                                tint = BrandSecondary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = professionLabel,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                        color = BrandPrimary
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Star,
+                                            contentDescription = null,
+                                            tint = BrandWarning,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = String.format(Locale.US, "%.1f (%d reviews)", draft.provider.ratingAvg, draft.provider.reviewCount),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = draft.provider.displayName,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            if (draft.provider.verificationStatus == VerificationStatus.VERIFIED.value) {
-                                Spacer(modifier = Modifier.width(4.dp))
+                }
+
+                item(key = "confirm_service_card") {
+                    // Selected Service Card (clean white card, distinct green/teal accent label)
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = BrandSecondary.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = MadadStrings.selectServiceLabel.get(lang).uppercase(Locale.US),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 0.8.sp
+                                    ),
+                                    color = BrandSecondary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(BrandSecondary.copy(alpha = 0.12f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = categoryVisual.icon,
+                                        contentDescription = null,
+                                        tint = BrandSecondary,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = draft.serviceTitle,
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.5.sp
+                                        ),
+                                        color = BrandPrimary
+                                    )
+                                    Text(
+                                        text = draft.issueDescription,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = BrandPrimary.copy(alpha = 0.10f)
+                                ) {
+                                    Text(
+                                        text = MadadStrings.formatPkr(draft.basePricePkr, lang),
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = BrandPrimary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "confirm_location_card") {
+                    // Location + Landmark Card (uses in-app Location Picker & Map)
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(BrandPrimary.copy(alpha = 0.12f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Outlined.Home, contentDescription = null, tint = BrandPrimary)
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = MadadStrings.areaLocationLabel.get(lang),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = draft.areaLabel,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                TextButton(onClick = onOpenAreaPicker) {
+                                    Text(
+                                        text = MadadStrings.editLabel.get(lang),
+                                        color = BrandPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = onOpenAreaPicker,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, BrandSecondary.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("confirm_pick_location_btn")
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Verified,
+                                    imageVector = Icons.Outlined.Map,
                                     contentDescription = null,
-                                    tint = BrandPrimary,
-                                    modifier = Modifier.size(16.dp)
+                                    tint = BrandSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = MadadStrings.pickOnMapBtn.get(lang),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = BrandSecondary
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = draft.addressInstructions,
+                                onValueChange = { if (it.length <= 200) onAddressNotesChange(it) },
+                                label = { Text(MadadStrings.addressNotesLabel.get(lang)) },
+                                placeholder = { Text(MadadStrings.addressNotesHint.get(lang)) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = BrandPrimary,
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("booking_confirm_address_input")
+                            )
+                        }
+                    }
+                }
+
+                item(key = "confirm_fee_card") {
+                    // Fee Breakdown Card
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(MadadStrings.serviceFeeLabel.get(lang), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(MadadStrings.formatPkr(draft.basePricePkr, lang), fontWeight = FontWeight.SemiBold)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(MadadStrings.platformFeeLabel.get(lang), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(MadadStrings.freeLabel.get(lang), color = BrandSecondary, fontWeight = FontWeight.SemiBold)
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = MadadStrings.totalAmountLabel.get(lang),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                )
+                                Text(
+                                    text = MadadStrings.formatPkr(draft.basePricePkr, lang),
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = BrandPrimary
                                 )
                             }
                         }
-                        Text(
-                            text = professionLabel,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.Star,
-                                contentDescription = null,
-                                tint = BrandWarning,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = String.format(Locale.US, "%.1f (%d reviews)", draft.provider.ratingAvg, draft.provider.reviewCount),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
                     }
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = null,
-                        tint = BrandSecondary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-
-            // Selected Service Card (soft blue gradient)
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.dp, BrandPrimary.copy(alpha = 0.22f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                                    MaterialTheme.colorScheme.surface
-                                )
-                            )
-                        )
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(BrandPrimary.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = categoryVisual.icon,
-                            contentDescription = null,
-                            tint = categoryVisual.accent,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = draft.serviceTitle,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = draft.issueDescription,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = MadadStrings.formatPkr(draft.basePricePkr, lang),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                        color = BrandPrimary
-                    )
-                }
-            }
-
-            // Date & Time Card
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.CalendarToday, contentDescription = null, tint = BrandPrimary, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = MadadStrings.selectDateAndTimeLabel.get(lang),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                            )
-                        }
-                        TextButton(onClick = onEditDateTime, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                            Text(MadadStrings.editLabel.get(lang), color = BrandPrimary)
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "${draft.selectedDateLabel} • ${draft.selectedTimeLabel}",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-
-            // Location + Landmark Card
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(BrandPrimary.copy(alpha = 0.12f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Outlined.Home, contentDescription = null, tint = BrandPrimary)
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = MadadStrings.areaLocationLabel.get(lang),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                            )
-                            Text(
-                                text = draft.areaLabel,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        TextButton(onClick = onOpenAreaPicker) {
-                            Text(MadadStrings.editLabel.get(lang), color = BrandPrimary)
-                        }
-                    }
-
-                    val confirmContext = LocalContext.current
-                    OutlinedButton(
-                        onClick = {
-                            LocationHelper.openAreaOrCoordsInMaps(
-                                context = confirmContext,
-                                areaId = draft.areaId,
-                                label = draft.areaLabel
-                            )
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, BrandSecondary.copy(alpha = 0.45f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("confirm_open_maps_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Map,
-                            contentDescription = null,
-                            tint = BrandSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = MadadStrings.openInMapsBtn.get(lang),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = BrandSecondary
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = draft.addressInstructions,
-                        onValueChange = { if (it.length <= 200) onAddressNotesChange(it) },
-                        label = { Text(MadadStrings.addressNotesLabel.get(lang)) },
-                        placeholder = { Text(MadadStrings.addressNotesHint.get(lang)) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = BrandPrimary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("booking_confirm_address_input")
-                    )
-                }
-            }
-
-            // Fee Breakdown Card
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(MadadStrings.serviceFeeLabel.get(lang), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(MadadStrings.formatPkr(draft.basePricePkr, lang), fontWeight = FontWeight.SemiBold)
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(MadadStrings.platformFeeLabel.get(lang), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(MadadStrings.freeLabel.get(lang), color = BrandSecondary, fontWeight = FontWeight.SemiBold)
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = MadadStrings.totalAmountLabel.get(lang),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
-                        Text(
-                            text = MadadStrings.formatPkr(draft.basePricePkr, lang),
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                            color = BrandPrimary
-                        )
-                    }
-                }
-                }
                 }
 
                 item(key = "confirm_bottom_spacer") {
@@ -1297,54 +1362,5 @@ private fun DetailMetaRow(
             ),
             color = if (highlight) BrandPrimary else MaterialTheme.colorScheme.onSurface
         )
-    }
-}
-
-@Composable
-private fun PickerPillCard(
-    icon: ImageVector,
-    text: String,
-    onClick: () -> Unit,
-    testTag: String
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(50.dp)
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = BrandPrimary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
-            )
-        }
     }
 }

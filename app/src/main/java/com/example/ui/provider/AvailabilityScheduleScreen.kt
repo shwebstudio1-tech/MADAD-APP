@@ -549,7 +549,7 @@ fun AvailabilityScheduleScreen(
                                                 modifier = Modifier.size(14.dp)
                                             )
                                             Text(
-                                                text = booking.areaLabel.ifBlank { "Mardan" },
+                                                text = booking.areaLabel.ifBlank { "Pakistan" },
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
@@ -622,7 +622,14 @@ fun AvailabilityScheduleScreen(
                                 Switch(
                                     checked = isAvailable,
                                     onCheckedChange = { isAvailable = it },
-                                    colors = SwitchDefaults.colors(checkedTrackColor = BrandSecondary),
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = BrandSecondary,
+                                        checkedBorderColor = BrandSecondary,
+                                        uncheckedThumbColor = Color.White,
+                                        uncheckedTrackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
+                                        uncheckedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                    ),
                                     modifier = Modifier.testTag("availability_online_switch")
                                 )
                             }

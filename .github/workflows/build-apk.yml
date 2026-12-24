@@ -58,10 +58,15 @@ jobs:
             echo -e "\n84831b9409646a918e30573bab4c9c91346d8abd" >> "${SDK_ROOT}/licenses/android-sdk-preview-license"
 
       - name: Set up debug keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -s debug.keystore.base64 ]; then
             tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
             echo "Restored debug.keystore from debug.keystore.base64"
+          elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > debug.keystore
+            echo "Restored debug.keystore from DEBUG_KEYSTORE_BASE64 secret"
           else
             keytool -genkeypair -v \
               -keystore debug.keystore \
@@ -107,9 +112,28 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug --stacktrace
 
-      - name: Rename APK for easy download
+      - name: Align, Sign (v1+v2+v3), and Verify APK
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk MADAD.apk
+          BUILD_TOOLS_DIR="$(find "${ANDROID_HOME}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          echo "Using build-tools: ${BUILD_TOOLS_DIR}"
+          if "${BUILD_TOOLS_DIR}/zipalign" -f -P 16 4 app/build/outputs/apk/debug/app-debug.apk MADAD-aligned.apk; then
+            echo "Aligned APK with 16KB page alignment."
+          else
+            "${BUILD_TOOLS_DIR}/zipalign" -f -p 4 app/build/outputs/apk/debug/app-debug.apk MADAD-aligned.apk
+            echo "Aligned APK with 4KB page alignment."
+          fi
+          "${BUILD_TOOLS_DIR}/apksigner" sign \
+            --ks debug.keystore \
+            --ks-pass pass:android \
+            --ks-key-alias androiddebugkey \
+            --key-pass pass:android \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out MADAD.apk \
+            MADAD-aligned.apk
+          "${BUILD_TOOLS_DIR}/apksigner" verify --verbose --print-certs MADAD.apk
+          rm -f MADAD-aligned.apk
           ls -lh MADAD.apk
 
       - name: Upload APK as workflow artifact
@@ -128,7 +152,10 @@ jobs:
           body: |
             Automatic cloud build of **MADAD** Android app from commit `${{ github.sha }}`.
 
-            Tap **MADAD.apk** below to download and install directly on your Android phone (no Android Studio needed).
+            ### Install Steps
+            1. Download **MADAD.apk** directly from below (do NOT use the `.zip` artifact).
+            2. If you already had an older MADAD APK installed, **uninstall it first** to avoid signature conflicts.
+            3. Allow **"Install unknown apps"** for Chrome/Files and tap **Install anyway** if Play Protect asks (normal for direct APK builds).
           make_latest: "true"
           files: MADAD.apk
 

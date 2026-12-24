@@ -48,7 +48,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -513,10 +516,22 @@ fun FilterProvidersBottomSheet(
     onApply: (verifiedOnly: Boolean, availableOnly: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var verifiedOnly by remember { mutableStateOf(initialFilters.verifiedOnly) }
-    var availableOnly by remember { mutableStateOf(initialFilters.availableOnly) }
+    var verifiedOnly by remember(initialFilters) { mutableStateOf(initialFilters.verifiedOnly) }
+    var availableOnly by remember(initialFilters) { mutableStateOf(initialFilters.availableOnly) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val switchColors = SwitchDefaults.colors(
+        checkedThumbColor = Color.White,
+        checkedTrackColor = BrandPrimary,
+        checkedBorderColor = BrandPrimary,
+        uncheckedThumbColor = Color.White,
+        uncheckedTrackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
+        uncheckedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -527,34 +542,106 @@ fun FilterProvidersBottomSheet(
         ) {
             Text(
                 text = MadadStrings.filterTitle.get(lang),
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (verifiedOnly) BrandPrimary.copy(alpha = 0.08f) else MaterialTheme.colorScheme.background,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (verifiedOnly) BrandPrimary.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outline
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .minimumInteractiveComponentSize()
+                    .clickable(role = Role.Switch) { verifiedOnly = !verifiedOnly }
+                    .testTag("filter_verified_row")
             ) {
-                Text(MadadStrings.filterVerifiedOnly.get(lang))
-                Switch(checked = verifiedOnly, onCheckedChange = { verifiedOnly = it })
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = MadadStrings.filterVerifiedOnly.get(lang),
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontWeight = if (verifiedOnly) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f).padding(end = 12.dp)
+                    )
+                    Switch(
+                        checked = verifiedOnly,
+                        onCheckedChange = { verifiedOnly = it },
+                        colors = switchColors,
+                        modifier = Modifier.testTag("filter_verified_switch")
+                    )
+                }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (availableOnly) BrandSecondary.copy(alpha = 0.08f) else MaterialTheme.colorScheme.background,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (availableOnly) BrandSecondary.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outline
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .minimumInteractiveComponentSize()
+                    .clickable(role = Role.Switch) { availableOnly = !availableOnly }
+                    .testTag("filter_available_row")
             ) {
-                Text(MadadStrings.filterAvailableOnly.get(lang))
-                Switch(checked = availableOnly, onCheckedChange = { availableOnly = it })
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = MadadStrings.filterAvailableOnly.get(lang),
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontWeight = if (availableOnly) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f).padding(end = 12.dp)
+                    )
+                    Switch(
+                        checked = availableOnly,
+                        onCheckedChange = { availableOnly = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = BrandSecondary,
+                            checkedBorderColor = BrandSecondary,
+                            uncheckedThumbColor = Color.White,
+                            uncheckedTrackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
+                            uncheckedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                        ),
+                        modifier = Modifier.testTag("filter_available_switch")
+                    )
+                }
             }
+            Spacer(modifier = Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 OutlinedButton(
                     onClick = {
+                        verifiedOnly = false
+                        availableOnly = false
                         onApply(false, false)
                         onDismiss()
                     },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("filter_reset_button")
                 ) {
                     Text(MadadStrings.resetFilters.get(lang))
                 }
@@ -564,11 +651,15 @@ fun FilterProvidersBottomSheet(
                         onDismiss()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("filter_apply_button")
                 ) {
                     Text(MadadStrings.applyFilters.get(lang))
                 }
             }
+            Spacer(modifier = Modifier.height(4.dp))
         }
     }
 }

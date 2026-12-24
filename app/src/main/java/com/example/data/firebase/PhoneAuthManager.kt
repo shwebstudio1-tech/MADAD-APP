@@ -9,28 +9,22 @@ import com.example.core.MobileSessionSecurity
 import com.example.core.OtpRateLimiter
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseException
+import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.FirebaseTooManyRequestsException
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
-import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.PhoneAuthCredential
 import com.google.firebase.auth.PhoneAuthOptions
 import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.auth
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
-
-sealed interface PhoneOtpStartResult {
-    data class CodeSent(
-        val verificationId: String,
-        val resendToken: PhoneAuthProvider.ForceResendingToken
-    ) : PhoneOtpStartResult
-
-    data class AutoVerified(val user: FirebaseUser) : PhoneOtpStartResult
-}
+import java.util.concurrent.TimeUnit
 
 object PhoneAuthManager {
     private const val TAG = "PhoneAuth"
+    private const val TIMEOUT_SECONDS = 60L
+
     private val rateLimiter = OtpRateLimiter(
         maxRequestsPerWindow = 3,
         requestWindowSec = 10L * 60L,
@@ -38,170 +32,197 @@ object PhoneAuthManager {
         lockoutSec = 15L * 60L
     )
 
-    tailrec fun Context.findActivity(): Activity? = when (this) {
-        is Activity -> this
-        is ContextWrapper -> baseContext.findActivity()
+    private fun nowSec(): Long = System.currentTimeMillis() / 1000L
+
+    /**
+     * Unwraps Compose/Theme ContextWrappers so Firebase Phone Auth always receives
+     * a real Activity reference for Play Integrity / reCAPTCHA verification.
+     */
+    private tailrec fun findActivity(context: Context): Activity? = when (context) {
+        is Activity -> context
+        is ContextWrapper -> findActivity(context.baseContext)
         else -> null
-    }
-
-    fun isLockedOut(phoneE164: String): Boolean {
-        val key = MobileSessionSecurity.sha256Hex(phoneE164.trim())
-        return rateLimiter.isLockedOut(key, nowEpochSeconds())
-    }
-
-    fun remainingLockoutMinutes(phoneE164: String): Long {
-        val key = MobileSessionSecurity.sha256Hex(phoneE164.trim())
-        val secs = rateLimiter.remainingLockoutSec(key, nowEpochSeconds())
-        return ((secs + 59L) / 60L).coerceAtLeast(1L)
     }
 
     fun startPhoneVerification(
         context: Context,
         phoneE164: String,
         resendToken: PhoneAuthProvider.ForceResendingToken? = null,
+        linkToCurrentUser: Boolean = false,
         onCodeSent: (verificationId: String, token: PhoneAuthProvider.ForceResendingToken) -> Unit,
-        onAutoVerified: (FirebaseUser) -> Unit,
+        onAutoVerified: () -> Unit,
         onError: (String) -> Unit
     ) {
-        val activity = context.findActivity()
-        if (activity == null) {
-            onError("Unable to open verification screen from current context.")
-            return
-        }
+        val cleanPhone = phoneE164.trim()
+        val now = nowSec()
+        val key = MobileSessionSecurity.sha256Hex("phone:$cleanPhone")
 
-        val key = MobileSessionSecurity.sha256Hex(phoneE164.trim())
-        val now = nowEpochSeconds()
         if (rateLimiter.isLockedOut(key, now)) {
             val mins = ((rateLimiter.remainingLockoutSec(key, now) + 59L) / 60L).coerceAtLeast(1L)
-            onError("Too many failed attempts. Try again in $mins minute(s).")
+            onError("Too many failed OTP attempts. Please wait $mins minute(s) or use Google Sign-In.")
             return
         }
+
         if (!rateLimiter.allowOtpRequest(key, now)) {
             val waitMins = ((rateLimiter.remainingRequestWaitSec(key, now) + 59L) / 60L).coerceAtLeast(1L)
-            onError("OTP request limit reached (max 3 per 10 min). Please wait $waitMins minute(s).")
+            onError("OTP request limit reached (max 3 per 10 min). Wait $waitMins minute(s) or use Google Sign-In.")
             return
         }
 
-        val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
-            override fun onVerificationCompleted(credential: PhoneAuthCredential) {
-                signInWithCredentialAsync(
-                    credential = credential,
-                    phoneKey = key,
-                    onSuccess = onAutoVerified,
-                    onError = onError
-                )
-            }
-
-            override fun onVerificationFailed(e: FirebaseException) {
-                if (BuildConfig.DEBUG) Log.w(TAG, "Phone verification failed (${e::class.java.simpleName})")
-                onError(friendlyPhoneErrorMessage(e))
-            }
-
-            override fun onCodeSent(
-                verificationId: String,
-                token: PhoneAuthProvider.ForceResendingToken
-            ) {
-                onCodeSent(verificationId, token)
-            }
+        val activity = findActivity(context)
+        if (activity == null) {
+            onError("Unable to start SMS verification from this screen. Please reopen the app and try again.")
+            return
         }
 
-        val builder = PhoneAuthOptions.newBuilder(Firebase.auth)
-            .setPhoneNumber(phoneE164.trim())
-            .setTimeout(60L, TimeUnit.SECONDS)
-            .setActivity(activity)
-            .setCallbacks(callbacks)
+        try {
+            Firebase.auth.useAppLanguage()
+            val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
+                override fun onVerificationCompleted(credential: PhoneAuthCredential) {
+                    val activeUser = Firebase.auth.currentUser
+                    val task = if (linkToCurrentUser && activeUser != null) {
+                        activeUser.linkWithCredential(credential)
+                    } else {
+                        Firebase.auth.signInWithCredential(credential)
+                    }
+                    task
+                        .addOnSuccessListener {
+                            rateLimiter.recordVerifyAttempt(key, success = true, nowEpochSec = nowSec())
+                            onAutoVerified()
+                        }
+                        .addOnFailureListener { e ->
+                            if (BuildConfig.DEBUG) Log.w(TAG, "Auto phone verification failed: ${e.message}")
+                            onError(mapPhoneError(e))
+                        }
+                }
 
-        if (resendToken != null) {
-            builder.setForceResendingToken(resendToken)
+                override fun onVerificationFailed(e: FirebaseException) {
+                    if (BuildConfig.DEBUG) {
+                        Log.e(
+                            TAG,
+                            "Phone verification failed (${e::class.java.simpleName}, code=${(e as? FirebaseAuthException)?.errorCode}): ${e.message}"
+                        )
+                    }
+                    onError(mapPhoneError(e))
+                }
+
+                override fun onCodeSent(
+                    verificationId: String,
+                    token: PhoneAuthProvider.ForceResendingToken
+                ) {
+                    onCodeSent(verificationId, token)
+                }
+            }
+
+            val optionsBuilder = PhoneAuthOptions.newBuilder(Firebase.auth)
+                .setPhoneNumber(cleanPhone)
+                .setTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .setActivity(activity)
+                .setCallbacks(callbacks)
+
+            if (resendToken != null) {
+                optionsBuilder.setForceResendingToken(resendToken)
+            }
+
+            PhoneAuthProvider.verifyPhoneNumber(optionsBuilder.build())
+        } catch (e: Exception) {
+            if (BuildConfig.DEBUG) Log.e(TAG, "startPhoneVerification threw (${e::class.java.simpleName}): ${e.message}")
+            onError(mapPhoneError(e))
         }
-
-        PhoneAuthProvider.verifyPhoneNumber(builder.build())
     }
 
     suspend fun verifyOtpCode(
         phoneE164: String,
         verificationId: String,
-        smsCode: String
-    ): Result<FirebaseUser> {
-        val key = MobileSessionSecurity.sha256Hex(phoneE164.trim())
-        val now = nowEpochSeconds()
+        smsCode: String,
+        linkToCurrentUser: Boolean = false
+    ): Result<Unit> {
+        val cleanPhone = phoneE164.trim()
+        val cleanOtp = smsCode.trim()
+        val key = MobileSessionSecurity.sha256Hex("phone:$cleanPhone")
+        val now = nowSec()
+
         if (rateLimiter.isLockedOut(key, now)) {
             val mins = ((rateLimiter.remainingLockoutSec(key, now) + 59L) / 60L).coerceAtLeast(1L)
             return Result.failure(
                 IllegalStateException("Too many failed OTP attempts. Account locked for $mins minute(s).")
             )
         }
-        val cleanOtp = smsCode.trim()
+
         if (!MobileSessionSecurity.isValidSixDigitOtp(cleanOtp)) {
             return Result.failure(IllegalArgumentException("Enter the 6-digit OTP sent to your phone."))
         }
 
         return try {
             val credential = PhoneAuthProvider.getCredential(verificationId, cleanOtp)
-            val result = Firebase.auth.signInWithCredential(credential).await()
-            val user = result.user
-                ?: return Result.failure(IllegalStateException("Phone verification succeeded but user is missing."))
-            rateLimiter.recordVerifyAttempt(key, success = true, nowEpochSec = now)
-            Result.success(user)
+            val activeUser = Firebase.auth.currentUser
+            if (linkToCurrentUser && activeUser != null) {
+                activeUser.linkWithCredential(credential).await()
+            } else {
+                Firebase.auth.signInWithCredential(credential).await()
+            }
+            rateLimiter.recordVerifyAttempt(key, success = true, nowEpochSec = nowSec())
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val stillAllowed = rateLimiter.recordVerifyAttempt(key, success = false, nowEpochSec = now)
-            if (BuildConfig.DEBUG) Log.w(TAG, "OTP verification failed (${e::class.java.simpleName})")
+            if (BuildConfig.DEBUG) Log.w(TAG, "OTP verification failed (${e::class.java.simpleName}): ${e.message}")
+            val stillAllowed = rateLimiter.recordVerifyAttempt(key, success = false, nowEpochSec = nowSec())
             val msg = if (!stillAllowed) {
                 "5 incorrect OTP attempts. Verification locked for 15 minutes."
             } else {
-                val left = rateLimiter.remainingVerifyAttempts(key)
-                "${friendlyPhoneErrorMessage(e)} ($left attempt(s) remaining)"
+                mapPhoneError(e)
             }
             Result.failure(Exception(msg))
         }
     }
 
-    private fun signInWithCredentialAsync(
-        credential: PhoneAuthCredential,
-        phoneKey: String,
-        onSuccess: (FirebaseUser) -> Unit,
-        onError: (String) -> Unit
-    ) {
-        Firebase.auth.signInWithCredential(credential)
-            .addOnSuccessListener { result ->
-                val user = result.user
-                if (user != null) {
-                    rateLimiter.recordVerifyAttempt(phoneKey, success = true, nowEpochSec = nowEpochSeconds())
-                    onSuccess(user)
-                } else {
-                    onError("Phone authentication succeeded but user session was missing.")
-                }
-            }
-            .addOnFailureListener { err ->
-                if (BuildConfig.DEBUG) Log.w(TAG, "Auto sign-in failed (${err::class.java.simpleName})")
-                onError(friendlyPhoneErrorMessage(err))
-            }
-    }
+    private fun mapPhoneError(e: Exception): String {
+        if (e is FirebaseNetworkException) {
+            return "Network error. Check your internet connection and try again."
+        }
+        if (e is FirebaseTooManyRequestsException) {
+            return "SMS quota/limit reached on Firebase for this number or project. Wait a while or use Google Sign-In."
+        }
+        val authEx = e as? FirebaseAuthException
+        val code = authEx?.errorCode.orEmpty()
+        val raw = e.message.orEmpty().lowercase()
 
-    private fun nowEpochSeconds(): Long = System.currentTimeMillis() / 1000L
+        if (e is FirebaseAuthInvalidCredentialsException) {
+            return when {
+                code == "ERROR_INVALID_PHONE_NUMBER" ->
+                    "Invalid Pakistani mobile number. Use 03001234567 or +923001234567."
+                code == "ERROR_SESSION_EXPIRED" || raw.contains("expired") ->
+                    "OTP expired. Tap Resend OTP to receive a new code."
+                else ->
+                    "Invalid 6-digit OTP code. Please check your SMS and try again."
+            }
+        }
 
-    private fun friendlyPhoneErrorMessage(e: Exception): String {
-        val raw = e.message.orEmpty()
         return when {
-            e is FirebaseTooManyRequestsException || raw.contains("TOO_SHORT", ignoreCase = true) ->
-                if (e is FirebaseTooManyRequestsException) {
-                    "Too many SMS requests from this device or project. Please wait before retrying."
-                } else {
-                    "Phone number is invalid or too short."
-                }
-            e is FirebaseAuthInvalidCredentialsException || raw.contains("INVALID_VERIFICATION_CODE", ignoreCase = true) ->
-                "Invalid 6-digit OTP code. Please check the SMS and try again."
-            raw.contains("SESSION_EXPIRED", ignoreCase = true) ->
+            code == "ERROR_BILLING_NOT_ENABLED" || raw.contains("billing") ->
+                "SMS OTP is blocked because Firebase Blaze billing is not enabled on this project. Enable billing in Firebase Console or use Google Sign-In."
+            code == "ERROR_OPERATION_NOT_ALLOWED" || raw.contains("sms unable to be sent") || raw.contains("region") ->
+                "Phone SMS OTP is disabled or +92 Pakistan is blocked in Firebase Console SMS region settings."
+            code == "ERROR_MISSING_CLIENT_IDENTIFIER" ||
+                code == "ERROR_APP_NOT_AUTHORIZED" ||
+                code == "ERROR_INVALID_APP_CREDENTIAL" ||
+                raw.contains("play integrity") ||
+                raw.contains("recaptcha") ||
+                raw.contains("sha") ||
+                raw.contains("17093") ||
+                raw.contains("17499") ->
+                "Firebase rejected this APK for SMS OTP (missing SHA-1/SHA-256 fingerprint or Play Integrity check). Add both SHA-1 & SHA-256 in Firebase Console."
+            code == "ERROR_QUOTA_EXCEEDED" || raw.contains("quota") ->
+                "Daily SMS OTP quota exceeded in Firebase. Try again later or sign in with Google."
+            code == "ERROR_INVALID_PHONE_NUMBER" ->
+                "Invalid Pakistani mobile number. Use 03001234567 or +923001234567."
+            code == "ERROR_SESSION_EXPIRED" || raw.contains("expired") ->
                 "OTP expired. Tap Resend OTP to receive a new code."
-            raw.contains("BILLING_NOT_ENABLED", ignoreCase = true) ||
-                raw.contains("OPERATION_NOT_ALLOWED", ignoreCase = true) ->
-                "Phone SMS authentication is not enabled in Firebase Console yet (enable Phone provider & Blaze SMS quota)."
-            raw.contains("APP_NOT_AUTHORIZED", ignoreCase = true) ||
-                raw.contains("MISSING_CLIENT_IDENTIFIER", ignoreCase = true) ->
-                "App signature / Play Integrity verification failed. Add this app SHA-1/SHA-256 in Firebase Console."
-            else -> "Phone verification failed. Please check your number and connection."
+            code == "ERROR_TOO_MANY_REQUESTS" || raw.contains("blocked all requests") ->
+                "Too many SMS attempts from this device. Wait a while or use Google Sign-In."
+            else ->
+                "Could not send SMS OTP. Check Firebase Phone Auth (Blaze plan, SHA-1/SHA-256, +92 region) or sign in with Google."
         }
     }
 }

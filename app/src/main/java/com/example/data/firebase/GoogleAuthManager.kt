@@ -40,6 +40,12 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
 object GoogleAuthManager {
     private const val TAG = "Auth"
 
+    fun isVerifiedGoogleUser(user: FirebaseUser?): Boolean {
+        return user != null &&
+            user.isEmailVerified &&
+            user.providerData.any { it.providerId == GoogleAuthProvider.PROVIDER_ID }
+    }
+
     fun attemptAutoSignIn(
         context: Context,
         credentialManager: CredentialManager,
@@ -47,7 +53,8 @@ object GoogleAuthManager {
         onUnauthenticated: () -> Unit,
         scope: CoroutineScope
     ) {
-        if (Firebase.auth.currentUser != null) {
+        val existing = Firebase.auth.currentUser
+        if (existing != null) {
             onAuthSuccess()
             return
         }
@@ -71,8 +78,15 @@ object GoogleAuthManager {
                 val cred = credentialManager.getCredential(context, request).credential
                 if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                    onAuthSuccess()
+                    val authResult = Firebase.auth
+                        .signInWithCredential(GoogleAuthProvider.getCredential(token, null))
+                        .await()
+                    if (isVerifiedGoogleUser(authResult.user)) {
+                        onAuthSuccess()
+                    } else {
+                        Firebase.auth.signOut()
+                        onUnauthenticated()
+                    }
                 } else {
                     onUnauthenticated()
                 }
@@ -95,7 +109,7 @@ object GoogleAuthManager {
         val clientId = try {
             context.getString(R.string.default_web_client_id)
         } catch (_: Exception) {
-            onAuthError("Google Sign-In is temporarily unavailable.")
+            onAuthError("Google Sign-In is not configured for this build.")
             return
         }
         val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -109,19 +123,38 @@ object GoogleAuthManager {
                 val cred = credentialManager.getCredential(activity ?: context, request).credential
                 if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                    onAuthSuccess()
+                    val authResult = Firebase.auth
+                        .signInWithCredential(GoogleAuthProvider.getCredential(token, null))
+                        .await()
+                    if (isVerifiedGoogleUser(authResult.user)) {
+                        onAuthSuccess()
+                    } else {
+                        Firebase.auth.signOut()
+                        onAuthError("Only verified Google / Gmail accounts can sign in.")
+                    }
                 } else {
-                    onAuthError("Unexpected credential response. Please try again.")
+                    onAuthError("Unexpected Google credential response. Please try again.")
                 }
             } catch (e: GetCredentialCancellationException) {
                 if (BuildConfig.DEBUG) Log.w(TAG, "Google Sign-In cancelled (${e::class.java.simpleName})")
                 onAuthCancelled()
+            } catch (e: androidx.credentials.exceptions.NoCredentialException) {
+                if (BuildConfig.DEBUG) Log.w(TAG, "No Google credential available (${e::class.java.simpleName})")
+                onAuthError("No Google / Gmail account found on this device. Add your Gmail in Settings and try again.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (BuildConfig.DEBUG) Log.e(TAG, "Google Sign-In failed (${e::class.java.simpleName})")
-                onAuthError("Google Sign-In failed. Please try again.")
+                if (BuildConfig.DEBUG) Log.e(TAG, "Google Sign-In failed (${e::class.java.simpleName}): ${e.message}")
+                val raw = e.message.orEmpty().lowercase()
+                val friendly = when {
+                    raw.contains("network") || raw.contains("unavailable") || raw.contains("timeout") ->
+                        "Network error. Please check your internet connection and try again."
+                    raw.contains("developer") || raw.contains("sha") || raw.contains("10:") || raw.contains("reauth") ->
+                        "Google Sign-In signature mismatch. Install the latest signed MADAD APK or update SHA-1 in Firebase."
+                    else ->
+                        "Google Sign-In failed. Please try again with a verified Gmail account."
+                }
+                onAuthError(friendly)
             }
         }
     }

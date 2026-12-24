@@ -45,36 +45,20 @@ object MediaStorageHelper {
         uri: Uri
     ): Result<CompressedMediaPayload> = withContext(Dispatchers.IO) {
         runCatching {
-            require(MadadStrings.isSafeContentUri(uri)) {
+            val isAppCacheFile = isAppOwnedCacheFileUri(context, uri)
+            require(MadadStrings.isSafeContentUri(uri) || isAppCacheFile) {
                 "Only content:// URIs from the system Photo Picker are permitted."
             }
 
-            val resolver = context.contentResolver
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            resolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, bounds)
-            } ?: error("Unable to open image stream.")
+            val rawBytes = readUriBytesSafely(context, uri)
+                ?: error("Unable to open selected image. Please pick another photo from your gallery.")
 
-            val srcW = bounds.outWidth
-            val srcH = bounds.outHeight
-            require(srcW > 0 && srcH > 0) { "Selected file is not a readable image." }
+            val decoded = decodeBitmapRobust(context, uri, rawBytes, MAX_DIMENSION_PX)
+                ?: error("Selected file is not a readable image.")
 
-            var inSampleSize = 1
-            while ((srcW / inSampleSize) > MAX_DIMENSION_PX * 2 || (srcH / inSampleSize) > MAX_DIMENSION_PX * 2) {
-                inSampleSize *= 2
-            }
-
-            val decodeOpts = BitmapFactory.Options().apply {
-                this.inSampleSize = inSampleSize
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
-            val sampled = resolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOpts)
-            } ?: error("Failed to decode selected image.")
-
-            val scaled = scaleDownIfNeeded(sampled, MAX_DIMENSION_PX)
-            if (scaled !== sampled) {
-                sampled.recycle()
+            val scaled = scaleDownIfNeeded(decoded, MAX_DIMENSION_PX)
+            if (scaled !== decoded) {
+                decoded.recycle()
             }
 
             val jpegBytes = compressJpegWithinBudget(scaled, MAX_IMAGE_BYTES)
@@ -87,6 +71,110 @@ object MediaStorageHelper {
                 mimeType = "image/jpeg"
             )
         }
+    }
+
+    /**
+     * Immediately copies a Photo Picker URI into app-private cache while the temporary
+     * read permission grant is active, preventing "Unable to open image stream." on Save.
+     */
+    suspend fun copyPickedImageToTempCache(
+        context: Context,
+        sourceUri: Uri
+    ): Uri? = withContext(Dispatchers.IO) {
+        runCatching {
+            val bytes = readUriBytesSafely(context, sourceUri) ?: return@runCatching null
+            if (bytes.isEmpty()) return@runCatching null
+            val dir = File(context.cacheDir, "picked_images").apply { mkdirs() }
+            val outFile = File(dir, "pick_${System.currentTimeMillis()}.img")
+            outFile.writeBytes(bytes)
+            Uri.fromFile(outFile)
+        }.getOrNull()
+    }
+
+    fun isAppOwnedCacheFileUri(context: Context, uri: Uri): Boolean {
+        if (!uri.scheme.equals("file", ignoreCase = true)) return false
+        val path = uri.path ?: return false
+        return runCatching {
+            val target = File(path).canonicalPath
+            val cacheRoot = context.cacheDir.canonicalPath
+            target.startsWith(cacheRoot)
+        }.getOrDefault(false)
+    }
+
+    suspend fun decodePreviewBitmap(
+        context: Context,
+        uri: Uri,
+        maxDimension: Int
+    ): ImageBitmap? = withContext(Dispatchers.IO) {
+        if (!MadadStrings.isSafeContentUri(uri) && !isAppOwnedCacheFileUri(context, uri)) {
+            return@withContext null
+        }
+        runCatching {
+            val bytes = readUriBytesSafely(context, uri) ?: return@runCatching null
+            decodeBitmapRobust(context, uri, bytes, maxDimension)?.asImageBitmap()
+        }.getOrNull()
+    }
+
+    private fun readUriBytesSafely(context: Context, uri: Uri): ByteArray? {
+        if (isAppOwnedCacheFileUri(context, uri)) {
+            val path = uri.path ?: return null
+            return runCatching {
+                File(path).takeIf { it.exists() && it.length() > 0L }?.readBytes()
+            }.getOrNull()
+        }
+        val resolver = context.contentResolver
+        // Attempt 1: standard ContentResolver input stream
+        val fromStream = runCatching {
+            resolver.openInputStream(uri)?.use { it.readBytes() }
+        }.getOrNull()
+        if (fromStream != null && fromStream.isNotEmpty()) return fromStream
+
+        // Attempt 2: ParcelFileDescriptor fallback (helps on some OEM gallery / cloud providers)
+        return runCatching {
+            resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.readBytes() }
+            }
+        }.getOrNull()?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun decodeBitmapRobust(
+        context: Context,
+        uri: Uri,
+        rawBytes: ByteArray,
+        maxDim: Int
+    ): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            var inSampleSize = 1
+            while ((bounds.outWidth / inSampleSize) > maxDim * 2 || (bounds.outHeight / inSampleSize) > maxDim * 2) {
+                inSampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                this.inSampleSize = inSampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val bmp = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
+            if (bmp != null) return bmp
+        }
+        // Fallback for HEIC / AVIF / newer Photo Picker formats on API 28+
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            val fromBytes = runCatching {
+                val src = android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(rawBytes))
+                android.graphics.ImageDecoder.decodeBitmap(src) { decoder, _, _ ->
+                    decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                }
+            }.getOrNull()
+            if (fromBytes != null) return fromBytes
+
+            return runCatching {
+                val src = android.graphics.ImageDecoder.createSource(context.contentResolver, uri)
+                android.graphics.ImageDecoder.decodeBitmap(src) { decoder, _, _ ->
+                    decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                }
+            }.getOrNull()
+        }
+        return null
     }
 
     fun cacheMediaLocally(context: Context, mediaId: String, base64Data: String) {

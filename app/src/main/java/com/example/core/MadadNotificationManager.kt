@@ -38,7 +38,7 @@ object MadadNotificationManager {
             "Messages & Coordination",
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "Messages from customers or service providers in Mardan."
+            description = "Messages from customers or service providers across Pakistan."
         }
 
         manager.createNotificationChannels(listOf(bookingsChannel, chatChannel))

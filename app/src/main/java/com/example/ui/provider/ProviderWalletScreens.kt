@@ -409,7 +409,7 @@ fun ProviderWalletScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Verified,
                                     contentDescription = MadadStrings.statusVerified.get(lang),
-                                    tint = BrandPrimary,
+                                    tint = BrandSecondary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,7 +33,7 @@ import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.PlayCircleOutline
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -77,6 +78,7 @@ import com.example.core.AppPreferences
 import com.example.core.AppPreferencesStore
 import com.example.core.MadadNotificationManager
 import com.example.core.MadadStrings
+import com.example.core.ProviderCredentialMetadata
 import com.example.core.ThemeMode
 import com.example.data.firebase.EmailAuthManager
 import com.example.data.firebase.GoogleAuthManager
@@ -90,6 +92,9 @@ import com.example.data.repository.MarketplaceRepository
 import com.example.ui.FoundationViewModel
 import com.example.ui.auth.LoginScreen
 import com.example.ui.auth.PhoneAuthScreen
+import com.example.ui.auth.ProviderCnicLoginScreen
+import com.example.ui.auth.RoleSelectionScreen
+import com.example.ui.auth.SoftAuthWaveBackground
 import com.example.ui.auth.VerifyEmailScreen
 import com.example.ui.auth.WelcomeScreen
 import com.example.ui.home.AboutAppScreen
@@ -138,8 +143,10 @@ import kotlinx.coroutines.launch
 
 private enum class AuthStep {
     WELCOME,
+    ROLE_SELECT,
     LOGIN,
-    PHONE
+    PHONE,
+    PROVIDER_CNIC_LOGIN
 }
 
 private enum class MainTab {
@@ -251,23 +258,23 @@ fun MadadAppRoot(
             val activeUser = remember(currentUser, verificationTick) {
                 Firebase.auth.currentUser ?: currentUser
             }
-            var isDemoMode by rememberSaveable { mutableStateOf(false) }
-
             val isVerifiedUser = activeUser != null &&
                 (activeUser.isEmailVerified || !activeUser.phoneNumber.isNullOrBlank())
+            val signedInWithGoogle = activeUser?.providerData?.any { it.providerId == "google.com" } == true
+            val needsGooglePhoneOtp = signedInWithGoogle &&
+                activeUser?.phoneNumber.isNullOrBlank() == true &&
+                prefs.googleOtpSkippedForUid != activeUser?.uid
 
-            LaunchedEffect(activeUser, isVerifiedUser) {
-                if (isVerifiedUser) {
-                    isDemoMode = false
-                }
-            }
-
-            if (activeUser == null && !isDemoMode) {
+            if (activeUser == null) {
                 AuthFlowHost(
                     prefs = prefs,
                     darkMode = effectiveDarkTheme,
                     onToggleLanguage = { toggleLanguage() },
-                    onEnterDemoMode = { isDemoMode = true },
+                    onSelectIntendedRole = { role ->
+                        scope.launch {
+                            prefsStore.setPendingIntendedRole(role)
+                        }
+                    },
                     onSavePendingPhone = { normalizedPhone ->
                         scope.launch {
                             prefsStore.setPendingPhoneE164(normalizedPhone)
@@ -279,7 +286,7 @@ fun MadadAppRoot(
                         }
                     }
                 )
-            } else if (activeUser != null && !isVerifiedUser && !isDemoMode) {
+            } else if (!isVerifiedUser) {
                 var verifyLoading by remember { mutableStateOf(false) }
                 var verifyMessage by remember { mutableStateOf<String?>(null) }
                 var verifyIsError by remember { mutableStateOf(false) }
@@ -326,27 +333,133 @@ fun MadadAppRoot(
                             }
                         }
                     },
-                    onEnterDemoMode = {
-                        GoogleAuthManager.signOut(credentialManager, scope)
-                        isDemoMode = true
+                    onContinueWithGoogle = {
+                        verifyLoading = true
+                        verifyMessage = null
+                        GoogleAuthManager.onGoogleSignInClicked(
+                            context = context,
+                            credentialManager = credentialManager,
+                            onAuthSuccess = {
+                                verifyLoading = false
+                                verificationTick++
+                            },
+                            onAuthError = { msg ->
+                                verifyLoading = false
+                                verifyIsError = true
+                                verifyMessage = msg
+                            },
+                            scope = scope,
+                            onAuthCancelled = { verifyLoading = false }
+                        )
                     },
                     onSignOut = {
                         GoogleAuthManager.signOut(credentialManager, scope)
                     }
                 )
-            } else {
-                val demoSession = isDemoMode || activeUser == null
-                val uid = if (demoSession) "demo_preview_user" else activeUser.uid
-                val userEmail = if (demoSession) {
-                    "demo@madad.pk"
-                } else {
-                    activeUser.email?.takeIf { it.isNotBlank() }
-                        ?: activeUser.phoneNumber?.takeIf { it.isNotBlank() }
-                        ?: uid
+            } else if (needsGooglePhoneOtp) {
+                var linkLoading by remember(activeUser.uid) { mutableStateOf(false) }
+                var linkError by remember(activeUser.uid) { mutableStateOf<String?>(null) }
+                var linkOtpSentPhone by rememberSaveable(activeUser.uid) { mutableStateOf<String?>(null) }
+                var linkVerificationId by rememberSaveable(activeUser.uid) { mutableStateOf<String?>(null) }
+                var linkResendToken by remember(activeUser.uid) {
+                    mutableStateOf<PhoneAuthProvider.ForceResendingToken?>(null)
                 }
-                key(uid, demoSession) {
+                var smsFailed by remember(activeUser.uid) { mutableStateOf(false) }
+
+                PhoneAuthScreen(
+                    lang = prefs.language,
+                    darkMode = effectiveDarkTheme,
+                    initialPhone = prefs.pendingPhoneE164,
+                    isLoading = linkLoading,
+                    otpSentPhoneE164 = linkOtpSentPhone,
+                    authError = linkError,
+                    infoMessage = null,
+                    linkModeTitle = MadadStrings.googleOtpStepTitle.get(prefs.language),
+                    linkModeSubtitle = MadadStrings.googleOtpStepSubtitle.get(prefs.language),
+                    showGoogleAlternative = false,
+                    showContinueLaterFallback = smsFailed,
+                    onContinueLater = {
+                        scope.launch {
+                            prefsStore.setGoogleOtpSkippedForUid(activeUser.uid)
+                        }
+                    },
+                    onBack = {
+                        GoogleAuthManager.signOut(credentialManager, scope)
+                    },
+                    onToggleLanguage = { toggleLanguage() },
+                    onSendOtp = { normalizedE164, isResend ->
+                        linkError = null
+                        linkLoading = true
+                        scope.launch {
+                            prefsStore.setPendingPhoneE164(normalizedE164)
+                        }
+                        PhoneAuthManager.startPhoneVerification(
+                            context = context,
+                            phoneE164 = normalizedE164,
+                            resendToken = if (isResend) linkResendToken else null,
+                            linkToCurrentUser = true,
+                            onCodeSent = { verId, token ->
+                                linkLoading = false
+                                linkVerificationId = verId
+                                linkResendToken = token
+                                linkOtpSentPhone = normalizedE164
+                            },
+                            onAutoVerified = {
+                                linkLoading = false
+                                scope.launch {
+                                    prefsStore.setPendingPhoneE164(normalizedE164)
+                                }
+                                verificationTick++
+                            },
+                            onError = { msg ->
+                                linkLoading = false
+                                smsFailed = true
+                                linkError = msg
+                            }
+                        )
+                    },
+                    onVerifyOtp = { otpCode ->
+                        val targetPhone = linkOtpSentPhone
+                        val verId = linkVerificationId
+                        if (targetPhone.isNullOrBlank() || verId.isNullOrBlank()) {
+                            linkError = MadadStrings.invalidOtpError.get(prefs.language)
+                            return@PhoneAuthScreen
+                        }
+                        linkError = null
+                        linkLoading = true
+                        scope.launch {
+                            val res = PhoneAuthManager.verifyOtpCode(
+                                phoneE164 = targetPhone,
+                                verificationId = verId,
+                                smsCode = otpCode,
+                                linkToCurrentUser = true
+                            )
+                            linkLoading = false
+                            res.onSuccess {
+                                prefsStore.setPendingPhoneE164(targetPhone)
+                                verificationTick++
+                            }.onFailure { err ->
+                                smsFailed = true
+                                linkError = err.message
+                            }
+                        }
+                    },
+                    onContinueWithGoogle = {},
+                    onChangePhone = {
+                        linkOtpSentPhone = null
+                        linkVerificationId = null
+                        linkResendToken = null
+                        linkError = null
+                    }
+                )
+            } else {
+                val uid = activeUser.uid
+                val userEmail = activeUser.email?.takeIf { it.isNotBlank() }
+                    ?: activeUser.phoneNumber?.takeIf { it.isNotBlank() }
+                    ?: uid
+                key(uid) {
                     val viewModel: FoundationViewModel = viewModel(
-                        key = "${uid}_$demoSession",
+                        key = uid,
                         factory = viewModelFactory {
                             initializer {
                                 val app = checkNotNull(this[APPLICATION_KEY])
@@ -355,27 +468,207 @@ fun MadadAppRoot(
                                 FoundationViewModel(
                                     repository = MarketplaceRepository(db),
                                     prefsStore = AppPreferencesStore(app),
-                                    currentUserId = uid,
-                                    isDemoMode = demoSession
+                                    currentUserId = uid
                                 )
                             }
                         }
                     )
-                    MadadMainShell(
-                        viewModel = viewModel,
-                        currentUserId = uid,
-                        userEmail = userEmail,
-                        deepLinkBookingId = deepLinkBookingId,
-                        deepLinkOpenNotifications = deepLinkOpenNotifications,
-                        onConsumeDeepLink = onConsumeDeepLink,
-                        onSignOut = {
-                            if (demoSession) {
-                                isDemoMode = false
-                            } else {
+                    if (prefs.pendingIntendedRole == UserRole.PROVIDER.value) {
+                        ProviderAuthVerificationGate(
+                            viewModel = viewModel,
+                            lang = prefs.language,
+                            darkMode = effectiveDarkTheme,
+                            userEmail = userEmail,
+                            defaultAreaId = prefs.selectedAreaId,
+                            onCompleted = {
+                                viewModel.switchRole(UserRole.PROVIDER)
+                                scope.launch {
+                                    prefsStore.setPendingIntendedRole("")
+                                }
+                            },
+                            onSignOut = {
+                                scope.launch {
+                                    prefsStore.setPendingIntendedRole("")
+                                }
                                 GoogleAuthManager.signOut(credentialManager, scope)
+                            }
+                        )
+                    } else {
+                        MadadMainShell(
+                            viewModel = viewModel,
+                            currentUserId = uid,
+                            userEmail = userEmail,
+                            deepLinkBookingId = deepLinkBookingId,
+                            deepLinkOpenNotifications = deepLinkOpenNotifications,
+                            onConsumeDeepLink = onConsumeDeepLink,
+                            onClearPendingIntendedRole = {
+                                scope.launch {
+                                    prefsStore.setPendingIntendedRole("")
+                                }
+                            },
+                            onSignOut = {
+                                GoogleAuthManager.signOut(credentialManager, scope)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProviderAuthVerificationGate(
+    viewModel: FoundationViewModel,
+    lang: AppLanguage,
+    darkMode: Boolean,
+    userEmail: String,
+    defaultAreaId: String,
+    onCompleted: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    val context = LocalContext.current
+    val profileState by viewModel.userProfileState.collectAsStateWithLifecycle()
+    val myProviderState by viewModel.myProviderState.collectAsStateWithLifecycle()
+    val categoriesState by viewModel.categoriesState.collectAsStateWithLifecycle()
+    val areasState by viewModel.areasState.collectAsStateWithLifecycle()
+    val providerActionBusy by viewModel.providerActionBusy.collectAsStateWithLifecycle()
+    val providerActionError by viewModel.providerActionError.collectAsStateWithLifecycle()
+
+    val userProfile = (profileState as? UiState.Success)?.data
+    val categories = (categoriesState as? UiState.Success)?.data.orEmpty()
+    val areas = (areasState as? UiState.Success)?.data.orEmpty()
+    var step by rememberSaveable { mutableStateOf(ProviderOverlay.NONE) }
+
+    when (val state = myProviderState) {
+        is UiState.Loading -> {
+            SoftAuthWaveBackground(darkMode = darkMode) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = BrandSecondary)
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = MadadStrings.providerPreparingVerification.get(lang),
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                }
+            }
+        }
+
+        is UiState.Error -> {
+            SoftAuthWaveBackground(darkMode = darkMode) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = state.message,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        TextButton(onClick = onSignOut) {
+                            Text(
+                                text = MadadStrings.useAnotherAccount.get(lang),
+                                color = BrandPrimary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        is UiState.Success -> {
+            val myProvider = state.data
+            val vStatus = VerificationStatus.fromRaw(myProvider?.verificationStatus)
+
+            LaunchedEffect(myProvider?.id, vStatus) {
+                if (myProvider != null &&
+                    (vStatus == VerificationStatus.PENDING || vStatus == VerificationStatus.VERIFIED) &&
+                    step == ProviderOverlay.NONE
+                ) {
+                    onCompleted()
+                }
+            }
+
+            val resolvedStep = when {
+                step != ProviderOverlay.NONE -> step
+                myProvider == null -> ProviderOverlay.ONBOARDING
+                vStatus != VerificationStatus.PENDING && vStatus != VerificationStatus.VERIFIED -> ProviderOverlay.KYC
+                else -> ProviderOverlay.NONE
+            }
+
+            when (resolvedStep) {
+                ProviderOverlay.ONBOARDING -> {
+                    BecomeServiceProviderScreen(
+                        lang = lang,
+                        darkMode = darkMode,
+                        userEmail = userEmail,
+                        userProfile = userProfile,
+                        existingProvider = myProvider,
+                        categories = categories,
+                        areas = areas,
+                        defaultAreaId = defaultAreaId,
+                        isBusy = providerActionBusy,
+                        serverError = providerActionError,
+                        onBack = {
+                            viewModel.clearProviderActionError()
+                            onSignOut()
+                        },
+                        onSubmitRegistration = { registration, providerEmail ->
+                            viewModel.saveProviderRegistration(registration, providerEmail) {
+                                step = ProviderOverlay.KYC
                             }
                         }
                     )
+                }
+
+                ProviderOverlay.KYC -> {
+                    ProviderVerificationScreen(
+                        lang = lang,
+                        darkMode = darkMode,
+                        provider = myProvider,
+                        isBusy = providerActionBusy,
+                        serverError = providerActionError,
+                        onBack = {
+                            viewModel.clearProviderActionError()
+                            step = ProviderOverlay.ONBOARDING
+                        },
+                        onSubmitKyc = { docType, cnicUri, selfieUri, workProofUri ->
+                            viewModel.submitProviderKyc(
+                                context = context,
+                                docType = docType,
+                                cnicUri = cnicUri,
+                                selfieUri = selfieUri,
+                                workProofUri = workProofUri
+                            ) {
+                                onCompleted()
+                            }
+                        },
+                        onContinueToDashboard = {
+                            onCompleted()
+                        },
+                        allowSkip = false
+                    )
+                }
+
+                else -> {
+                    SoftAuthWaveBackground(darkMode = darkMode) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(color = BrandSecondary)
+                        }
+                    }
                 }
             }
         }
@@ -387,7 +680,7 @@ private fun AuthFlowHost(
     prefs: AppPreferences,
     darkMode: Boolean,
     onToggleLanguage: () -> Unit,
-    onEnterDemoMode: () -> Unit,
+    onSelectIntendedRole: (String) -> Unit,
     onSavePendingPhone: (String) -> Unit,
     onSaveRememberedLogin: (Boolean, String) -> Unit
 ) {
@@ -396,12 +689,16 @@ private fun AuthFlowHost(
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var authStep by rememberSaveable { mutableStateOf(AuthStep.WELCOME) }
+    var selectedRole by rememberSaveable {
+        mutableStateOf(prefs.pendingIntendedRole.ifBlank { UserRole.CUSTOMER.value })
+    }
     var isLoading by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
     var otpSentPhoneE164 by rememberSaveable { mutableStateOf<String?>(null) }
     var verificationId by rememberSaveable { mutableStateOf<String?>(null) }
     var resendToken by remember { mutableStateOf<PhoneAuthProvider.ForceResendingToken?>(null) }
+    var verifiedAwaitingCloudMeta by remember { mutableStateOf<ProviderCredentialMetadata?>(null) }
 
     LaunchedEffect(Unit) {
         delay(450)
@@ -447,10 +744,36 @@ private fun AuthFlowHost(
                 onGetStarted = {
                     authError = null
                     infoMessage = null
+                    authStep = AuthStep.ROLE_SELECT
+                },
+                onToggleLanguage = onToggleLanguage
+            )
+        }
+
+        AuthStep.ROLE_SELECT -> {
+            RoleSelectionScreen(
+                lang = prefs.language,
+                darkMode = darkMode,
+                onBack = {
+                    authError = null
+                    infoMessage = null
+                    authStep = AuthStep.WELCOME
+                },
+                onToggleLanguage = onToggleLanguage,
+                onSelectBuyer = {
+                    selectedRole = UserRole.CUSTOMER.value
+                    onSelectIntendedRole(UserRole.CUSTOMER.value)
+                    authError = null
+                    infoMessage = null
                     authStep = AuthStep.LOGIN
                 },
-                onEnterDemoMode = onEnterDemoMode,
-                onToggleLanguage = onToggleLanguage
+                onSelectProvider = {
+                    selectedRole = UserRole.PROVIDER.value
+                    onSelectIntendedRole(UserRole.PROVIDER.value)
+                    authError = null
+                    infoMessage = null
+                    authStep = AuthStep.LOGIN
+                }
             )
         }
 
@@ -464,10 +787,11 @@ private fun AuthFlowHost(
                 initialEmail = if (prefs.rememberMe) prefs.rememberedEmail else "",
                 initialRememberMe = prefs.rememberMe,
                 initialPhone = prefs.pendingPhoneE164,
+                isProviderFlow = selectedRole == UserRole.PROVIDER.value,
                 onBack = {
                     authError = null
                     infoMessage = null
-                    authStep = AuthStep.WELCOME
+                    authStep = AuthStep.ROLE_SELECT
                 },
                 onToggleLanguage = onToggleLanguage,
                 onEmailSignIn = { email, password, rememberMe ->
@@ -492,7 +816,11 @@ private fun AuthFlowHost(
                     scope.launch {
                         val res = EmailAuthManager.signUpWithEmail(fullName, email, password)
                         isLoading = false
-                        res.onFailure { authError = it.message }
+                        res.onSuccess { sent ->
+                            if (!sent) {
+                                authError = MadadStrings.verificationInitialFailedNote.get(prefs.language)
+                            }
+                        }.onFailure { authError = it.message }
                     }
                 },
                 onForgotPassword = { email ->
@@ -514,7 +842,12 @@ private fun AuthFlowHost(
                     clearPhoneOtpState()
                     authStep = AuthStep.PHONE
                 },
-                onEnterDemoMode = onEnterDemoMode,
+                onProviderCnicLogin = {
+                    authError = null
+                    infoMessage = null
+                    verifiedAwaitingCloudMeta = null
+                    authStep = AuthStep.PROVIDER_CNIC_LOGIN
+                },
                 onClearMessages = {
                     authError = null
                     infoMessage = null
@@ -585,10 +918,52 @@ private fun AuthFlowHost(
                         }
                     }
                 },
+                onContinueWithGoogle = { startGoogleSignIn() },
                 onChangePhone = {
                     clearPhoneOtpState()
+                }
+            )
+        }
+
+        AuthStep.PROVIDER_CNIC_LOGIN -> {
+            ProviderCnicLoginScreen(
+                lang = prefs.language,
+                darkMode = darkMode,
+                isLoading = isLoading,
+                authError = authError,
+                verifiedAwaitingCloudMeta = verifiedAwaitingCloudMeta,
+                onBack = {
+                    authError = null
+                    infoMessage = null
+                    verifiedAwaitingCloudMeta = null
+                    authStep = AuthStep.LOGIN
                 },
-                onEnterDemoMode = onEnterDemoMode
+                onToggleLanguage = onToggleLanguage,
+                onCredentialsVerified = { meta, password ->
+                    authError = null
+                    infoMessage = null
+                    if (meta.authProvider == "password" && meta.providerEmail.isNotBlank()) {
+                        isLoading = true
+                        scope.launch {
+                            val res = EmailAuthManager.signInWithEmail(meta.providerEmail, password)
+                            isLoading = false
+                            res.onFailure {
+                                verifiedAwaitingCloudMeta = meta
+                            }
+                        }
+                    } else {
+                        verifiedAwaitingCloudMeta = meta
+                    }
+                },
+                onContinueWithGoogle = { startGoogleSignIn() },
+                onContinueWithPhone = { linkedPhone ->
+                    clearPhoneOtpState()
+                    if (linkedPhone.isNotBlank()) {
+                        onSavePendingPhone(linkedPhone)
+                    }
+                    verifiedAwaitingCloudMeta = null
+                    authStep = AuthStep.PHONE
+                }
             )
         }
     }
@@ -602,6 +977,7 @@ private fun MadadMainShell(
     deepLinkBookingId: String? = null,
     deepLinkOpenNotifications: Boolean = false,
     onConsumeDeepLink: () -> Unit = {},
+    onClearPendingIntendedRole: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -705,7 +1081,7 @@ private fun MadadMainShell(
         chatBooking = booking
     }
 
-    LaunchedEffect(currentUserId, viewModel.isDemoMode) {
+    LaunchedEffect(currentUserId) {
         viewModel.syncCurrentFcmToken()
     }
 
@@ -872,7 +1248,7 @@ private fun MadadMainShell(
                 if (customerBookingStep == CustomerBookingStep.CONFIRM && draft != null) {
                     val pickedArea = areas.firstOrNull { it.id == pickedId }
                     val newLabel = pickedArea?.let {
-                        "${if (lang == AppLanguage.UR) it.nameUr else it.nameEn}, ${MadadStrings.defaultCityMardan.get(lang)}"
+                        "${if (lang == AppLanguage.UR) it.nameUr else it.nameEn}, ${com.example.core.LocationHelper.cityDisplayName(it.city, lang)}"
                     } ?: MadadStrings.allMardanAreas.get(lang)
                     bookingDraft = draft.copy(
                         areaId = pickedId.ifBlank { "sheikh_maltoon" },
@@ -1114,8 +1490,8 @@ private fun MadadMainShell(
                     viewModel.clearProviderActionError()
                     providerOverlay = ProviderOverlay.NONE
                 },
-                onSubmitRegistration = { registration ->
-                    viewModel.saveProviderRegistration(registration) {
+                onSubmitRegistration = { registration, providerEmail ->
+                    viewModel.saveProviderRegistration(registration, providerEmail) {
                         providerOverlay = ProviderOverlay.KYC
                     }
                 }
@@ -1142,11 +1518,13 @@ private fun MadadMainShell(
                         selfieUri = selfieUri,
                         workProofUri = workProofUri
                     ) {
+                        viewModel.switchRole(UserRole.PROVIDER)
                         providerOverlay = ProviderOverlay.NONE
                         activeProviderTab = ProviderTab.DASHBOARD
                     }
                 },
                 onContinueToDashboard = {
+                    viewModel.switchRole(UserRole.PROVIDER)
                     providerOverlay = ProviderOverlay.NONE
                     activeProviderTab = ProviderTab.DASHBOARD
                 }
@@ -1216,6 +1594,8 @@ private fun MadadMainShell(
         CustomerBookingStep.DETAILS -> {
             val prov = selectedBookingProvider
             if (prov != null) {
+                val providerReviews = (reviewsState as? UiState.Success)?.data.orEmpty()
+                    .filter { it.providerId == prov.userId || it.providerId == prov.id }
                 BookingDetailsScreen(
                     lang = lang,
                     provider = prov,
@@ -1232,7 +1612,8 @@ private fun MadadMainShell(
                     onContinueToConfirm = { draft ->
                         bookingDraft = draft
                         customerBookingStep = CustomerBookingStep.CONFIRM
-                    }
+                    },
+                    reviews = providerReviews
                 )
                 return
             } else {
@@ -1285,7 +1666,10 @@ private fun MadadMainShell(
                             paymentMethod = method,
                             paymentOptionLabel = optionLabel,
                             estimatedPricePkr = finalPricePkr,
-                            preferredAtText = "${draft.selectedDateLabel} • ${draft.selectedTimeLabel}",
+                            preferredAtText = listOf(draft.selectedDateLabel, draft.selectedTimeLabel)
+                                .filter { it.isNotBlank() }
+                                .joinToString(" • ")
+                                .ifBlank { if (lang == AppLanguage.UR) "جلد از جلد" else "As soon as possible" },
                             context = context,
                             paymentChannel = paymentChannel,
                             paymentReference = paymentReference,
@@ -1309,7 +1693,10 @@ private fun MadadMainShell(
                     lang = lang,
                     bookingId = createdBookingId,
                     provider = draft.provider,
-                    scheduledText = "${draft.selectedDateLabel} • ${draft.selectedTimeLabel}",
+                    scheduledText = listOf(draft.selectedDateLabel, draft.selectedTimeLabel)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" • ")
+                        .ifBlank { if (lang == AppLanguage.UR) "جلد از جلد" else "As soon as possible" },
                     categories = categories,
                     onGoToMyBookings = {
                         customerBookingStep = CustomerBookingStep.NONE
@@ -1457,58 +1844,6 @@ private fun MadadMainShell(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            if (viewModel.isDemoMode) {
-                Surface(
-                    color = BrandSecondary.copy(alpha = 0.14f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.PlayCircleOutline,
-                                contentDescription = null,
-                                tint = BrandSecondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = MadadStrings.demoModeBannerLabel.get(lang),
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = BrandSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        TextButton(
-                            onClick = onSignOut,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            modifier = Modifier.testTag("exit_demo_mode_button")
-                        ) {
-                            Text(
-                                text = MadadStrings.exitDemoButton.get(lang),
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = BrandPrimary
-                            )
-                        }
-                    }
-                }
-            }
-
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -1556,6 +1891,7 @@ private fun MadadMainShell(
                                 lang = lang,
                                 areas = areas,
                                 bookingsState = providerBookingsState,
+                                reviews = (reviewsState as? UiState.Success)?.data.orEmpty(),
                                 onBackToDashboard = { activeProviderTab = ProviderTab.DASHBOARD },
                                 onBookingTransition = { booking, newStatus, note, proposed ->
                                     viewModel.transitionBookingStatus(booking, newStatus, note, proposed)
@@ -1591,7 +1927,6 @@ private fun MadadMainShell(
                                 lang = lang,
                                 darkMode = effectiveDarkTheme,
                                 userEmail = userEmail,
-                                isDemoMode = viewModel.isDemoMode,
                                 myProvider = myProvider,
                                 profileState = profileState,
                                 customerBookings = customerBookings,
@@ -1652,7 +1987,6 @@ private fun MadadMainShell(
                                         },
                                         onFailure = { code ->
                                             val msg = when (code) {
-                                                "DEMO_MODE_ACCOUNT_DELETE" -> MadadStrings.deleteAccountDemoBlocked.get(lang)
                                                 "RECENT_LOGIN_REQUIRED" -> MadadStrings.recentLoginRequiredError.get(lang)
                                                 else -> code
                                             }
@@ -1691,7 +2025,9 @@ private fun MadadMainShell(
                                 onOpenHelpSupport = {
                                     viewModel.clearSupportSubmitError()
                                     showHelpSupportScreen = true
-                                }
+                                },
+                                hasProviderProfile = myProvider != null,
+                                onOpenProviderMode = { handleRoleSwitch(UserRole.PROVIDER) }
                             )
                         }
 
@@ -1730,7 +2066,6 @@ private fun MadadMainShell(
                                 lang = lang,
                                 darkMode = effectiveDarkTheme,
                                 userEmail = userEmail,
-                                isDemoMode = viewModel.isDemoMode,
                                 myProvider = myProvider,
                                 profileState = profileState,
                                 customerBookings = customerBookings,
@@ -1790,7 +2125,6 @@ private fun MadadMainShell(
                                         },
                                         onFailure = { code ->
                                             val msg = when (code) {
-                                                "DEMO_MODE_ACCOUNT_DELETE" -> MadadStrings.deleteAccountDemoBlocked.get(lang)
                                                 "RECENT_LOGIN_REQUIRED" -> MadadStrings.recentLoginRequiredError.get(lang)
                                                 else -> code
                                             }

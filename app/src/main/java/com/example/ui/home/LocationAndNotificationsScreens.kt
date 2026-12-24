@@ -88,6 +88,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -130,12 +131,24 @@ fun LocationSelectionScreen(
     val scope = rememberCoroutineScope()
 
     var draftAreaId by rememberSaveable { mutableStateOf(selectedAreaId) }
+    val initialCity = remember(areas, selectedAreaId) {
+        areas.firstOrNull { it.id == selectedAreaId }?.city.orEmpty()
+    }
+    var selectedCityFilter by rememberSaveable { mutableStateOf(initialCity) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var gpsBusy by remember { mutableStateOf(false) }
     var gpsStatusNote by remember { mutableStateOf<String?>(null) }
     var gpsLat by rememberSaveable { mutableDoubleStateOf(lastGpsLat) }
     var gpsLng by rememberSaveable { mutableDoubleStateOf(lastGpsLng) }
     var gpsAddress by rememberSaveable { mutableStateOf(lastGpsAddress) }
+    var showInAppMapPicker by rememberSaveable { mutableStateOf(false) }
+
+    val availableCities = remember(areas) {
+        val fromAreas = areas.map { it.city }.filter { it.isNotBlank() }.distinct()
+        val ordered = LocationHelper.PAKISTAN_CITIES.map { it.cityKey }.filter { it in fromAreas }
+        val extras = fromAreas.filter { it !in ordered }.sorted()
+        ordered + extras
+    }
 
     fun triggerRealGpsFetch() {
         gpsBusy = true
@@ -145,6 +158,7 @@ fun LocationSelectionScreen(
             gpsBusy = false
             res.onSuccess { match ->
                 draftAreaId = match.areaId
+                selectedCityFilter = match.city
                 gpsLat = match.latitude
                 gpsLng = match.longitude
                 gpsAddress = match.resolvedAddress
@@ -181,18 +195,41 @@ fun LocationSelectionScreen(
         }
     }
 
-    val filteredAreas = remember(areas, searchQuery) {
-        val q = searchQuery.trim().lowercase()
-        if (q.isBlank()) areas
-        else areas.filter {
-            it.nameEn.lowercase().contains(q) || it.nameUr.lowercase().contains(q)
+    val filteredAreas = remember(areas, selectedCityFilter, searchQuery) {
+        val rawQ = searchQuery.trim().lowercase()
+        val normalizedQ = when (rawQ) {
+            "pindi" -> "rawalpindi"
+            "isb" -> "islamabad"
+            "lhr" -> "lahore"
+            "khi" -> "karachi"
+            "psh", "pesh" -> "peshawar"
+            "fsd" -> "faisalabad"
+            "mux" -> "multan"
+            "hyd" -> "hyderabad"
+            else -> rawQ
+        }
+        areas.filter { area ->
+            val cityMatch = selectedCityFilter.isBlank() ||
+                area.city.equals(selectedCityFilter, ignoreCase = true)
+            val textMatch = normalizedQ.isBlank() ||
+                area.nameEn.lowercase().contains(normalizedQ) ||
+                area.nameUr.lowercase().contains(normalizedQ) ||
+                area.city.lowercase().contains(normalizedQ) ||
+                LocationHelper.cityDisplayName(area.city, AppLanguage.UR).contains(rawQ)
+            cityMatch && textMatch
         }
     }
 
     val activeArea = areas.firstOrNull { it.id == draftAreaId }
     val activeLabel = activeArea?.let {
-        "${if (lang == AppLanguage.UR) it.nameUr else it.nameEn}, ${MadadStrings.defaultCityMardan.get(lang)}"
-    } ?: MadadStrings.allMardanAreas.get(lang)
+        val areaName = if (lang == AppLanguage.UR) it.nameUr else it.nameEn
+        val cityName = LocationHelper.cityDisplayName(it.city, lang)
+        "$areaName, $cityName"
+    } ?: if (selectedCityFilter.isNotBlank()) {
+        "${LocationHelper.cityDisplayName(selectedCityFilter, lang)}, Pakistan"
+    } else {
+        MadadStrings.allMardanAreas.get(lang)
+    }
 
     Scaffold(
         modifier = modifier
@@ -224,7 +261,7 @@ fun LocationSelectionScreen(
                     Surface(
                         shape = CircleShape,
                         color = BrandPrimary.copy(alpha = 0.12f),
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -312,8 +349,6 @@ fun LocationSelectionScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        MardanMapHeroGraphic(modifier = Modifier.size(width = 220.dp, height = 120.dp))
-                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = MadadStrings.selectYourLocationTitle.get(lang),
                             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
@@ -326,6 +361,26 @@ fun LocationSelectionScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        PakistanCitiesMapCard(
+                            lang = lang,
+                            selectedCity = selectedCityFilter.ifBlank { activeArea?.city.orEmpty() },
+                            onSelectCity = { cityMeta ->
+                                selectedCityFilter = cityMeta.cityKey
+                                val firstInCity = areas.firstOrNull {
+                                    it.city.equals(cityMeta.cityKey, ignoreCase = true)
+                                }
+                                if (firstInCity != null) {
+                                    draftAreaId = firstInCity.id
+                                    gpsLat = 0.0
+                                    gpsLng = 0.0
+                                    gpsAddress = ""
+                                }
+                            },
+                            onOpenFullMap = {
+                                showInAppMapPicker = true
+                            }
                         )
                     }
                 }
@@ -408,8 +463,10 @@ fun LocationSelectionScreen(
                                 OutlinedButton(
                                     onClick = { if (!gpsBusy) requestOrFetchGps() },
                                     shape = RoundedCornerShape(20.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                     modifier = Modifier
                                         .weight(1f)
+                                        .minimumInteractiveComponentSize()
                                         .testTag("location_detect_gps_btn")
                                 ) {
                                     Icon(
@@ -427,17 +484,14 @@ fun LocationSelectionScreen(
                                     )
                                 }
                                 OutlinedButton(
-                                    onClick = {
-                                        LocationHelper.openAreaOrCoordsInMaps(
-                                            context = context,
-                                            areaId = draftAreaId.ifBlank { "city_bazaar" },
-                                            lat = gpsLat.takeIf { it != 0.0 },
-                                            lng = gpsLng.takeIf { it != 0.0 },
-                                            label = activeLabel
-                                        )
-                                    },
+                                    onClick = { showInAppMapPicker = true },
                                     shape = RoundedCornerShape(20.dp),
-                                    modifier = Modifier.testTag("location_open_maps_btn")
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    border = BorderStroke(1.dp, BrandSecondary.copy(alpha = 0.65f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("location_open_maps_btn")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Map,
@@ -445,11 +499,13 @@ fun LocationSelectionScreen(
                                         tint = BrandSecondary,
                                         modifier = Modifier.size(17.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = MadadStrings.openInMapsBtn.get(lang),
+                                        text = MadadStrings.pickOnMapBtn.get(lang),
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        maxLines = 1
+                                        color = BrandSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -457,24 +513,7 @@ fun LocationSelectionScreen(
                     }
                 }
 
-                // "or" divider
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                        Text(
-                            text = MadadStrings.orDividerLabel.get(lang).lowercase(),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 12.dp)
-                        )
-                        HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                    }
-                }
-
-                // Search Area Input
+                // Search City or Area Input
                 item {
                     OutlinedTextField(
                         value = searchQuery,
@@ -510,6 +549,71 @@ fun LocationSelectionScreen(
                     )
                 }
 
+                // Pakistan Major Cities Filter Chips Row
+                item {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        item(key = "city_all") {
+                            val isSelected = selectedCityFilter.isBlank()
+                            Surface(
+                                onClick = {
+                                    selectedCityFilter = ""
+                                    draftAreaId = ""
+                                },
+                                shape = RoundedCornerShape(22.dp),
+                                color = if (isSelected) BrandPrimary else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) BrandPrimary else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("location_city_chip_all")
+                            ) {
+                                Text(
+                                    text = if (lang == AppLanguage.UR) "تمام شہر" else "All Cities",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+                        items(availableCities, key = { "city_$it" }) { cityKey ->
+                            val isSelected = selectedCityFilter.equals(cityKey, ignoreCase = true)
+                            val cityLabel = LocationHelper.cityDisplayName(cityKey, lang)
+                            Surface(
+                                onClick = {
+                                    selectedCityFilter = cityKey
+                                    val firstInCity = areas.firstOrNull {
+                                        it.city.equals(cityKey, ignoreCase = true)
+                                    }
+                                    if (firstInCity != null && areas.firstOrNull { it.id == draftAreaId }?.city != cityKey) {
+                                        draftAreaId = firstInCity.id
+                                    }
+                                },
+                                shape = RoundedCornerShape(22.dp),
+                                color = if (isSelected) BrandPrimary else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) BrandPrimary else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("location_city_chip_${cityKey.lowercase()}")
+                            ) {
+                                Text(
+                                    text = cityLabel,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Popular Areas Header
                 item {
                     Row(
@@ -518,12 +622,20 @@ fun LocationSelectionScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = MadadStrings.popularAreasTitle.get(lang),
+                            text = if (selectedCityFilter.isNotBlank()) {
+                                "${LocationHelper.cityDisplayName(selectedCityFilter, lang)} • ${if (lang == AppLanguage.UR) "علاقے" else "Areas"}"
+                            } else {
+                                MadadStrings.popularAreasTitle.get(lang)
+                            },
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onBackground
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         TextButton(
-                            onClick = { draftAreaId = "" },
+                            onClick = {
+                                selectedCityFilter = ""
+                                draftAreaId = ""
+                            },
                             modifier = Modifier.testTag("location_all_areas_btn")
                         ) {
                             Text(
@@ -535,7 +647,7 @@ fun LocationSelectionScreen(
                     }
                 }
 
-                // 3-Column Popular Area Cards (chunked cleanly for LazyColumn)
+                // 3-Column Popular Area Cards
                 val rows = filteredAreas.chunked(3)
                 items(rows) { rowItems ->
                     Row(
@@ -548,7 +660,13 @@ fun LocationSelectionScreen(
                                 area = area,
                                 lang = lang,
                                 selected = isSelected,
-                                onClick = { draftAreaId = area.id },
+                                showCityTag = selectedCityFilter.isBlank(),
+                                onClick = {
+                                    draftAreaId = area.id
+                                    gpsLat = 0.0
+                                    gpsLng = 0.0
+                                    gpsAddress = ""
+                                },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -562,6 +680,38 @@ fun LocationSelectionScreen(
             }
         }
     }
+
+    if (showInAppMapPicker) {
+        val cityMeta = LocationHelper.coordsForCity(selectedCityFilter.ifBlank { activeArea?.city })
+        val fallbackCoords = if (draftAreaId.isNotBlank()) LocationHelper.coordsForArea(draftAreaId) else null
+        val startLat = gpsLat.takeIf { it != 0.0 }
+            ?: fallbackCoords?.lat
+            ?: cityMeta?.centerLat
+            ?: 33.6844
+        val startLng = gpsLng.takeIf { it != 0.0 }
+            ?: fallbackCoords?.lng
+            ?: cityMeta?.centerLng
+            ?: 73.0479
+        val startZoom = if (gpsLat != 0.0 || fallbackCoords != null) 14 else if (cityMeta != null) 12 else 6
+
+        InAppMapPickerDialog(
+            lang = lang,
+            initialLat = startLat,
+            initialLng = startLng,
+            initialZoom = startZoom,
+            onDismiss = { showInAppMapPicker = false },
+            onConfirmLocation = { pickedAreaId, pickedCity, pickedLat, pickedLng, pickedAddress ->
+                draftAreaId = pickedAreaId
+                selectedCityFilter = pickedCity
+                gpsLat = pickedLat
+                gpsLng = pickedLng
+                gpsAddress = pickedAddress
+                gpsStatusNote = pickedAddress
+                showInAppMapPicker = false
+                onSaveGpsLocation(pickedAreaId, pickedLat, pickedLng, pickedAddress)
+            }
+        )
+    }
 }
 
 @Composable
@@ -569,6 +719,7 @@ private fun AreaGridCard(
     area: MardanArea,
     lang: AppLanguage,
     selected: Boolean,
+    showCityTag: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -578,14 +729,14 @@ private fun AreaGridCard(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
-        color = if (selected) BrandPrimary.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surface,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = if (selected) 2.dp else 1.dp,
             color = if (selected) BrandPrimary else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
         ),
         shadowElevation = if (selected) 3.dp else 1.dp,
         modifier = modifier
-            .height(108.dp)
+            .height(if (showCityTag) 118.dp else 108.dp)
             .testTag("location_area_card_${area.id}")
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -598,7 +749,7 @@ private fun AreaGridCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(40.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(visual.second.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
@@ -607,15 +758,15 @@ private fun AreaGridCard(
                         imageVector = visual.first,
                         contentDescription = label,
                         tint = visual.second,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                         lineHeight = 14.sp
                     ),
                     color = if (selected) BrandPrimary else MaterialTheme.colorScheme.onSurface,
@@ -623,6 +774,15 @@ private fun AreaGridCard(
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center
                 )
+                if (showCityTag && area.city.isNotBlank()) {
+                    Text(
+                        text = LocationHelper.cityDisplayName(area.city, lang),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             if (selected) {
                 Icon(
@@ -639,98 +799,258 @@ private fun AreaGridCard(
     }
 }
 
-private fun areaVisualFor(areaId: String): Pair<ImageVector, Color> = when (areaId) {
-    "sheikh_maltoon" -> Icons.Outlined.LocationCity to BrandPrimary
-    "par_hoti" -> Icons.Outlined.Park to BrandSecondary
-    "city_bazaar" -> Icons.Outlined.Storefront to BrandWarning
-    "baghdada" -> Icons.Outlined.Apartment to Color(0xFF0284C7)
-    "gujar_garhi" -> Icons.Outlined.Park to Color(0xFF0D9488)
-    "college_chowk" -> Icons.Outlined.School to Color(0xFF7C3AED)
+private fun areaVisualFor(areaId: String): Pair<ImageVector, Color> = when {
+    areaId.contains("dha") || areaId.contains("bahria") || areaId.contains("gulberg") || areaId.contains("blue_area") ->
+        Icons.Outlined.Apartment to BrandPrimary
+    areaId.contains("bazaar") || areaId.contains("commercial") || areaId.contains("saddar") || areaId.contains("mall") || areaId.contains("tariq") || areaId.contains("pechs") ->
+        Icons.Outlined.Storefront to BrandWarning
+    areaId.contains("university") || areaId.contains("college") ->
+        Icons.Outlined.School to Color(0xFF7C3AED)
+    areaId.contains("clifton") || areaId.contains("model") || areaId.contains("par_hoti") || areaId.contains("gujar") || areaId.contains("mingora") || areaId.contains("saidu") ->
+        Icons.Outlined.Park to BrandSecondary
+    areaId.contains("cantt") || areaId.contains("hayatabad") || areaId.contains("town") || areaId.contains("maltoon") ->
+        Icons.Outlined.LocationCity to Color(0xFF0284C7)
     else -> Icons.Outlined.LocationOn to BrandPrimary
 }
 
 @Composable
-private fun MardanMapHeroGraphic(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
+private fun PakistanCitiesMapCard(
+    lang: AppLanguage,
+    selectedCity: String,
+    onSelectCity: (com.example.core.PakistanCityMeta) -> Unit,
+    onOpenFullMap: () -> Unit
+) {
+    val mapCities = remember { LocationHelper.PAKISTAN_CITIES.filter { it.showPinOnMap } }
+    val bgTop = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+    val bgBottom = MaterialTheme.colorScheme.surface
+    val landColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+    val borderColor = BrandPrimary.copy(alpha = 0.65f)
+    val gridColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
 
-        // Soft ground oval shadow
-        drawOval(
-            brush = Brush.horizontalGradient(listOf(HomeBannerStart, HomeBannerEnd, HomeBannerStart)),
-            topLeft = Offset(w * 0.08f, h * 0.62f),
-            size = Size(w * 0.84f, h * 0.32f)
-        )
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+        shadowElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("pakistan_map_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(bgTop, bgBottom)))
+                .padding(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Map,
+                        contentDescription = null,
+                        tint = BrandPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = if (lang == AppLanguage.UR) "پاکستان کے بڑے شہر" else "Major Cities Across Pakistan",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                TextButton(
+                    onClick = onOpenFullMap,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("pakistan_map_open_gmaps_btn")
+                ) {
+                    Text(
+                        text = MadadStrings.fullMapBtn.get(lang),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = BrandPrimary
+                    )
+                }
+            }
 
-        // Folded 3-panel map
-        val leftPanel = Path().apply {
-            moveTo(w * 0.16f, h * 0.72f)
-            lineTo(w * 0.38f, h * 0.62f)
-            lineTo(w * 0.38f, h * 0.86f)
-            lineTo(w * 0.16f, h * 0.88f)
-            close()
-        }
-        val midPanel = Path().apply {
-            moveTo(w * 0.38f, h * 0.62f)
-            lineTo(w * 0.62f, h * 0.70f)
-            lineTo(w * 0.62f, h * 0.90f)
-            lineTo(w * 0.38f, h * 0.86f)
-            close()
-        }
-        val rightPanel = Path().apply {
-            moveTo(w * 0.62f, h * 0.70f)
-            lineTo(w * 0.84f, h * 0.60f)
-            lineTo(w * 0.84f, h * 0.84f)
-            lineTo(w * 0.62f, h * 0.90f)
-            close()
-        }
-        drawPath(leftPanel, color = Color(0xFFE0ECFF))
-        drawPath(midPanel, color = Color(0xFFCDE2FF))
-        drawPath(rightPanel, color = Color(0xFFE8F1FF))
+            // Projected Pakistan Silhouette + All 14 City Dots + Major City Pins
+            androidx.compose.foundation.layout.BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(216.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.65f))
+            ) {
+                val mapW = maxWidth
+                val mapH = maxHeight
+                val allCities = remember { LocationHelper.PAKISTAN_CITIES }
+                val activeCityHaloColor = BrandPrimary.copy(alpha = 0.28f)
+                val secondaryDotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                val pinDotColor = BrandPrimary
 
-        // Road line across map
-        val roadPath = Path().apply {
-            moveTo(w * 0.20f, h * 0.80f)
-            quadraticTo(w * 0.50f, h * 0.72f, w * 0.80f, h * 0.74f)
-        }
-        drawPath(
-            path = roadPath,
-            color = Color.White,
-            style = Stroke(width = 6f, cap = StrokeCap.Round)
-        )
+                // Coordinate projection across Pakistan bounding box (lat 23.8..36.8, lng 60.8..75.8)
+                fun projX(lng: Double): Float = (((lng - 60.8) / (75.8 - 60.8)).toFloat()).coerceIn(0.05f, 0.95f)
+                fun projY(lat: Double): Float = (((36.8 - lat) / (36.8 - 23.8)).toFloat()).coerceIn(0.05f, 0.95f)
 
-        // Two small decorative trees
-        drawCircle(color = BrandSecondary, radius = w * 0.045f, center = Offset(w * 0.17f, h * 0.60f))
-        drawCircle(color = BrandSecondary.copy(alpha = 0.85f), radius = w * 0.04f, center = Offset(w * 0.83f, h * 0.57f))
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
 
-        // Blue 3D-like pin
-        val pinCenter = Offset(w * 0.50f, h * 0.34f)
-        val pinPath = Path().apply {
-            moveTo(pinCenter.x, h * 0.72f)
-            quadraticTo(w * 0.37f, h * 0.49f, pinCenter.x - w * 0.11f, pinCenter.y)
-            arcTo(
-                rect = androidx.compose.ui.geometry.Rect(
-                    left = pinCenter.x - w * 0.11f,
-                    top = pinCenter.y - w * 0.11f,
-                    right = pinCenter.x + w * 0.11f,
-                    bottom = pinCenter.y + w * 0.11f
-                ),
-                startAngleDegrees = 180f,
-                sweepAngleDegrees = 180f,
-                forceMoveTo = false
+                    // Subtle coordinate grid
+                    for (i in 1..4) {
+                        val y = h * i / 5f
+                        drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1f)
+                    }
+                    for (i in 1..5) {
+                        val x = w * i / 6f
+                        drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = 1f)
+                    }
+
+                    // Simplified accurate Pakistan outline (lat, lng pairs)
+                    val borderCoords = listOf(
+                        24.9 to 61.6, 25.4 to 66.6, 24.8 to 67.0, 23.9 to 68.2,
+                        24.4 to 70.9, 27.9 to 70.5, 28.9 to 71.9, 30.8 to 73.7,
+                        31.6 to 74.6, 32.5 to 74.7, 33.9 to 74.1, 35.9 to 74.4,
+                        36.6 to 72.5, 35.9 to 71.3, 34.0 to 71.1, 32.9 to 69.3,
+                        31.2 to 67.6, 29.8 to 66.1, 29.5 to 61.5, 27.2 to 62.6,
+                        25.2 to 61.6
+                    )
+                    val pakPath = Path().apply {
+                        borderCoords.forEachIndexed { idx, (lat, lng) ->
+                            val x = projX(lng) * w
+                            val y = projY(lat) * h
+                            if (idx == 0) moveTo(x, y) else lineTo(x, y)
+                        }
+                        close()
+                    }
+                    drawPath(pakPath, color = landColor)
+                    drawPath(pakPath, color = borderColor, style = Stroke(width = 3f, cap = StrokeCap.Round))
+
+                    // Connecting backbone corridor (Karachi -> Hyderabad -> Multan -> Faisalabad -> Lahore -> Gujranwala -> Islamabad -> Mardan -> Peshawar)
+                    val mainRoute = listOf(
+                        24.86 to 67.00, 25.40 to 68.36, 30.16 to 71.52,
+                        31.45 to 73.14, 31.52 to 74.36, 32.19 to 74.19,
+                        33.68 to 73.05, 34.20 to 72.04, 34.02 to 71.52
+                    )
+                    val routePath = Path().apply {
+                        mainRoute.forEachIndexed { idx, (lat, lng) ->
+                            val x = projX(lng) * w
+                            val y = projY(lat) * h
+                            if (idx == 0) moveTo(x, y) else lineTo(x, y)
+                        }
+                    }
+                    drawPath(
+                        routePath,
+                        color = BrandPrimary.copy(alpha = 0.42f),
+                        style = Stroke(width = 2.5f, cap = StrokeCap.Round)
+                    )
+                    // Western spur (Multan -> Quetta) & Northern spur (Mardan -> Swat)
+                    drawLine(
+                        color = BrandPrimary.copy(alpha = 0.28f),
+                        start = Offset(projX(71.52) * w, projY(30.16) * h),
+                        end = Offset(projX(66.97) * w, projY(30.18) * h),
+                        strokeWidth = 2f,
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = BrandPrimary.copy(alpha = 0.28f),
+                        start = Offset(projX(72.04) * w, projY(34.20) * h),
+                        end = Offset(projX(72.36) * w, projY(34.77) * h),
+                        strokeWidth = 2f,
+                        cap = StrokeCap.Round
+                    )
+
+                    // Plot all 14 Pakistan cities at their real projected coordinates
+                    allCities.forEach { cityMeta ->
+                        val cx = projX(cityMeta.centerLng) * w
+                        val cy = projY(cityMeta.centerLat) * h
+                        val isCitySelected = selectedCity.equals(cityMeta.cityKey, ignoreCase = true)
+                        if (isCitySelected) {
+                            drawCircle(color = activeCityHaloColor, radius = 16f, center = Offset(cx, cy))
+                            drawCircle(color = Color.White, radius = 8f, center = Offset(cx, cy))
+                            drawCircle(color = pinDotColor, radius = 5.5f, center = Offset(cx, cy))
+                        } else if (cityMeta.showPinOnMap) {
+                            drawCircle(color = Color.White, radius = 6.5f, center = Offset(cx, cy))
+                            drawCircle(color = pinDotColor, radius = 4f, center = Offset(cx, cy))
+                        } else {
+                            drawCircle(color = Color.White.copy(alpha = 0.9f), radius = 4.5f, center = Offset(cx, cy))
+                            drawCircle(color = secondaryDotColor, radius = 3f, center = Offset(cx, cy))
+                        }
+                    }
+                }
+
+                // Interactive Major City Pins positioned with zero-overlap offsets around their true dots
+                mapCities.forEach { cityMeta ->
+                    val isSelected = selectedCity.equals(cityMeta.cityKey, ignoreCase = true) ||
+                        (selectedCity.equals("Rawalpindi", ignoreCase = true) && cityMeta.cityKey == "Islamabad")
+                    val xDp = mapW * projX(cityMeta.centerLng)
+                    val yDp = mapH * projY(cityMeta.centerLat)
+
+                    val (offsetX, offsetY, maxReserveW) = when (cityMeta.cityKey) {
+                        "Peshawar" -> Triple(-74.dp, -24.dp, 78.dp)
+                        "Islamabad" -> Triple(-32.dp, 8.dp, 82.dp)
+                        "Lahore" -> Triple(-56.dp, 8.dp, 68.dp)
+                        "Multan" -> Triple(-66.dp, -12.dp, 68.dp)
+                        "Quetta" -> Triple(-68.dp, -12.dp, 66.dp)
+                        "Karachi" -> Triple(-70.dp, -14.dp, 70.dp)
+                        "Hyderabad" -> Triple(10.dp, -16.dp, 84.dp)
+                        else -> Triple(-32.dp, -12.dp, 76.dp)
+                    }
+
+                    val startPadding = (xDp + offsetX).coerceIn(4.dp, (mapW - maxReserveW).coerceAtLeast(4.dp))
+                    val topPadding = (yDp + offsetY).coerceIn(4.dp, (mapH - 28.dp).coerceAtLeast(4.dp))
+
+                    Surface(
+                        onClick = { onSelectCity(cityMeta) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) BrandPrimary else MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        border = BorderStroke(1.dp, if (isSelected) Color.White else BrandPrimary.copy(alpha = 0.45f)),
+                        shadowElevation = if (isSelected) 4.dp else 1.dp,
+                        modifier = Modifier
+                            .padding(start = startPadding, top = topPadding)
+                            .testTag("map_pin_${cityMeta.cityKey.lowercase()}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isSelected) 7.dp else 6.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isSelected) Color.White else BrandPrimary)
+                            )
+                            Text(
+                                text = if (lang == AppLanguage.UR) cityMeta.nameUr else cityMeta.nameEn,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.5.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                                ),
+                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = if (lang == AppLanguage.UR)
+                    "اسلام آباد، راولپنڈی، لاہور، کراچی، پشاور، مردان، فیصل آباد، ملتان، کوئٹہ اور دیگر بڑے شہر دستیاب ہیں"
+                else
+                    "Tap any city pin or chip: Islamabad, Pindi, Lahore, Karachi, Peshawar, Mardan, Multan, Quetta & more",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
             )
-            quadraticTo(w * 0.63f, h * 0.49f, pinCenter.x, h * 0.72f)
-            close()
         }
-        drawPath(
-            path = pinPath,
-            brush = Brush.verticalGradient(listOf(BrandPrimaryBright, BrandPrimary))
-        )
-        drawCircle(
-            color = Color.White,
-            radius = w * 0.048f,
-            center = pinCenter
-        )
     }
 }
 
@@ -1024,17 +1344,19 @@ private fun NotificationRichCard(
         else -> Icons.Outlined.Campaign to BrandPrimary
     }
 
+    val unreadContainerColor = BrandPrimary.copy(alpha = 0.08f).compositeOver(MaterialTheme.colorScheme.surface)
+
     Card(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (notif.readFlag) MaterialTheme.colorScheme.surface else BrandPrimary.copy(alpha = 0.06f)
+            containerColor = if (notif.readFlag) MaterialTheme.colorScheme.surface else unreadContainerColor
         ),
         border = BorderStroke(
             1.dp,
-            if (notif.readFlag) MaterialTheme.colorScheme.outline.copy(alpha = 0.25f) else BrandPrimary.copy(alpha = 0.3f)
+            if (notif.readFlag) MaterialTheme.colorScheme.outline.copy(alpha = 0.25f) else BrandPrimary.copy(alpha = 0.35f)
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (notif.readFlag) 1.dp else 2.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (notif.readFlag) 0.5.dp else 1.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("notification_card_${notif.id}")

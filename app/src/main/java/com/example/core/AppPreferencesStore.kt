@@ -57,7 +57,9 @@ data class AppPreferences(
     val savedPayoutMethod: String = "",
     val savedPayoutAccount: String = "",
     val savedPayoutBank: String = "",
-    val savedPayoutTitle: String = ""
+    val savedPayoutTitle: String = "",
+    val pendingIntendedRole: String = "",
+    val googleOtpSkippedForUid: String = ""
 )
 
 class AppPreferencesStore(context: Context) {
@@ -84,6 +86,8 @@ class AppPreferencesStore(context: Context) {
         val SAVED_PAYOUT_ACCOUNT = stringPreferencesKey("saved_payout_account")
         val SAVED_PAYOUT_BANK = stringPreferencesKey("saved_payout_bank")
         val SAVED_PAYOUT_TITLE = stringPreferencesKey("saved_payout_title")
+        val PENDING_INTENDED_ROLE = stringPreferencesKey("pending_intended_role")
+        val GOOGLE_OTP_SKIPPED_UID = stringPreferencesKey("google_otp_skipped_uid")
     }
 
     val preferences: Flow<AppPreferences> = appContext.madadDataStore.data.map { prefs ->
@@ -113,7 +117,9 @@ class AppPreferencesStore(context: Context) {
             savedPayoutMethod = prefs[Keys.SAVED_PAYOUT_METHOD] ?: "",
             savedPayoutAccount = prefs[Keys.SAVED_PAYOUT_ACCOUNT] ?: "",
             savedPayoutBank = prefs[Keys.SAVED_PAYOUT_BANK] ?: "",
-            savedPayoutTitle = prefs[Keys.SAVED_PAYOUT_TITLE] ?: ""
+            savedPayoutTitle = prefs[Keys.SAVED_PAYOUT_TITLE] ?: "",
+            pendingIntendedRole = prefs[Keys.PENDING_INTENDED_ROLE] ?: "",
+            googleOtpSkippedForUid = prefs[Keys.GOOGLE_OTP_SKIPPED_UID] ?: ""
         )
     }
 
@@ -209,5 +215,13 @@ class AppPreferencesStore(context: Context) {
             it[Keys.SAVED_PAYOUT_BANK] = bankName.take(60)
             it[Keys.SAVED_PAYOUT_TITLE] = holderTitle.take(60)
         }
+    }
+
+    suspend fun setPendingIntendedRole(role: String) {
+        appContext.madadDataStore.edit { it[Keys.PENDING_INTENDED_ROLE] = role.take(24) }
+    }
+
+    suspend fun setGoogleOtpSkippedForUid(uid: String) {
+        appContext.madadDataStore.edit { it[Keys.GOOGLE_OTP_SKIPPED_UID] = uid.take(128) }
     }
 }

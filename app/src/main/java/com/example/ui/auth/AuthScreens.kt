@@ -39,17 +39,19 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Phone
-import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.WorkOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -70,6 +72,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -102,11 +105,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import androidx.compose.runtime.mutableIntStateOf
 import com.example.core.AppLanguage
 import com.example.core.LocalizedText
 import com.example.core.MadadStrings
 import com.example.core.MobileSessionSecurity
+import com.example.core.ProviderAuthCheckResult
+import com.example.core.ProviderCredentialMetadata
+import com.example.core.ProviderCredentialStore
+import com.example.ui.provider.CnicVisualTransformation
 import com.example.ui.theme.BrandPrimary
 import com.example.ui.theme.BrandPrimaryBright
 import com.example.ui.theme.BrandSecondary
@@ -242,44 +248,6 @@ fun MadadBrandHeader(
                 ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
-            )
-        }
-    }
-}
-
-@Composable
-fun DemoModePill(
-    lang: AppLanguage,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
-        color = BrandSecondary.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, BrandSecondary.copy(alpha = 0.45f)),
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .testTag("welcome_demo_mode_pill")
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.PlayCircleOutline,
-                contentDescription = MadadStrings.enterDemoMode.get(lang),
-                tint = BrandSecondary,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = MadadStrings.demoModeShort.get(lang),
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = BrandSecondary
             )
         }
     }
@@ -539,7 +507,6 @@ fun WelcomeScreen(
     lang: AppLanguage,
     darkMode: Boolean,
     onGetStarted: () -> Unit,
-    onEnterDemoMode: () -> Unit,
     onToggleLanguage: () -> Unit
 ) {
     SoftAuthWaveBackground(darkMode = darkMode) {
@@ -566,13 +533,9 @@ fun WelcomeScreen(
                     item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    DemoModePill(
-                        lang = lang,
-                        onClick = onEnterDemoMode
-                    )
                     LanguageTogglePill(
                         lang = lang,
                         onToggle = onToggleLanguage
@@ -780,12 +743,14 @@ fun LoginScreen(
     onForgotPassword: (email: String) -> Unit,
     onSignInWithGoogle: () -> Unit,
     onContinueWithPhone: () -> Unit,
-    onEnterDemoMode: () -> Unit,
-    onClearMessages: () -> Unit
+    onProviderCnicLogin: () -> Unit,
+    onClearMessages: () -> Unit,
+    isProviderFlow: Boolean = false
 ) {
     BackHandler { onBack() }
 
-    var isSignUpMode by rememberSaveable { mutableStateOf(false) }
+    val roleAccent = if (isProviderFlow) BrandSecondary else BrandPrimary
+    var isSignUpMode by rememberSaveable(isProviderFlow) { mutableStateOf(false) }
     var fullName by rememberSaveable { mutableStateOf("") }
     var phoneInput by rememberSaveable { mutableStateOf(initialPhone) }
     var emailInput by rememberSaveable { mutableStateOf(initialEmail) }
@@ -873,356 +838,532 @@ fun LoginScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        onClick = onBack,
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface,
-                        shadowElevation = 4.dp,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("login_back_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = MadadStrings.backContentDesc.get(lang),
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-
-                    LanguageTogglePill(
-                        lang = lang,
-                        onToggle = onToggleLanguage
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-                MadadBrandHeader(lang = lang, showTagline = false)
-                Spacer(modifier = Modifier.height(20.dp))
-
-                Column(
-                    modifier = Modifier.widthIn(max = 440.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = if (isSignUpMode) MadadStrings.createAccountTitle.get(lang) else MadadStrings.welcomeBack.get(lang),
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 28.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onBackground,
-                        textAlign = TextAlign.Center
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Text(
-                        text = if (isSignUpMode) MadadStrings.signUpToContinue.get(lang) else MadadStrings.signInToContinue.get(lang),
-                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-
-                    Spacer(modifier = Modifier.height(22.dp))
-
-                    val fieldColors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                        focusedBorderColor = BrandPrimary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                    )
-
-                    if (isSignUpMode) {
-                        OutlinedTextField(
-                            value = fullName,
-                            onValueChange = {
-                                fullName = it
-                                localError = null
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(28.dp),
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.Person,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
-                            placeholder = { Text(MadadStrings.fullNameLabel.get(lang)) },
-                            colors = fieldColors,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("signup_name_input")
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        OutlinedTextField(
-                            value = phoneInput,
-                            onValueChange = {
-                                phoneInput = it
-                                localError = null
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(28.dp),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.Phone,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
-                            placeholder = { Text(MadadStrings.optionalPhoneLabel.get(lang)) },
-                            colors = fieldColors,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("login_phone_input")
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                    }
-
-                    OutlinedTextField(
-                        value = emailInput,
-                        onValueChange = {
-                            emailInput = it
-                            localError = null
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(28.dp),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Email,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        placeholder = { Text(MadadStrings.emailLabel.get(lang)) },
-                        colors = fieldColors,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("login_email_input")
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    OutlinedTextField(
-                        value = passwordInput,
-                        onValueChange = {
-                            passwordInput = it
-                            localError = null
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(28.dp),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Lock,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        trailingIcon = {
-                            IconButton(
-                                onClick = { passwordVisible = !passwordVisible },
-                                modifier = Modifier.testTag("password_visibility_toggle")
-                            ) {
-                                Icon(
-                                    imageVector = if (passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                    contentDescription = if (passwordVisible) {
-                                        MadadStrings.hidePasswordDesc.get(lang)
-                                    } else {
-                                        MadadStrings.showPasswordDesc.get(lang)
-                                    },
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        },
-                        placeholder = { Text(MadadStrings.passwordLabel.get(lang)) },
-                        colors = fieldColors,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("login_password_input")
-                    )
-
-                    if (!isSignUpMode) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp, bottom = 8.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically
+                            Surface(
+                                onClick = onBack,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface,
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("login_back_button")
                             ) {
-                                Checkbox(
-                                    checked = rememberMe,
-                                    onCheckedChange = { rememberMe = it },
-                                    colors = CheckboxDefaults.colors(
-                                        checkedColor = BrandPrimary,
-                                        uncheckedColor = MaterialTheme.colorScheme.outline
-                                    ),
-                                    modifier = Modifier.testTag("remember_me_checkbox")
-                                )
-                                Text(
-                                    text = MadadStrings.rememberMe.get(lang),
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = MadadStrings.backContentDesc.get(lang),
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
 
-                            TextButton(
-                                onClick = { triggerForgotPassword() },
-                                enabled = !isLoading,
-                                modifier = Modifier.testTag("forgot_password_button")
-                            ) {
-                                Text(
-                                    text = MadadStrings.forgotPassword.get(lang),
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp
-                                    ),
-                                    color = BrandPrimary
-                                )
-                            }
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.height(18.dp))
-                    }
-
-                    val displayError = localError ?: authError
-                    if (displayError != null) {
-                        Text(
-                            text = displayError,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(bottom = 10.dp)
-                        )
-                    }
-
-                    if (infoMessage != null) {
-                        Text(
-                            text = infoMessage,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = BrandSecondary,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(bottom = 10.dp)
-                        )
-                    }
-
-                    GradientPillButton(
-                        text = if (isSignUpMode) MadadStrings.signUpButton.get(lang) else MadadStrings.signInButton.get(lang),
-                        isLoading = isLoading,
-                        onClick = { validateAndSubmit() },
-                        modifier = Modifier.testTag("email_auth_submit_button")
-                    )
-
-                    Spacer(modifier = Modifier.height(18.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        HorizontalDivider(
-                            modifier = Modifier.weight(1f),
-                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
-                        )
-                        Text(
-                            text = MadadStrings.orContinueWith.get(lang),
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 14.sp
-                            ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        HorizontalDivider(
-                            modifier = Modifier.weight(1f),
-                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    GoogleOutlinePillButton(
-                        text = MadadStrings.signInWithGoogle.get(lang),
-                        isLoading = isLoading,
-                        onClick = onSignInWithGoogle,
-                        modifier = Modifier.testTag("google_sign_in_button")
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    PhoneOutlinePillButton(
-                        text = MadadStrings.continueWithPhone.get(lang),
-                        isLoading = isLoading,
-                        onClick = onContinueWithPhone,
-                        modifier = Modifier.testTag("login_phone_sign_in_button")
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = if (isSignUpMode) MadadStrings.alreadyHaveAccount.get(lang) else MadadStrings.dontHaveAccount.get(lang),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        TextButton(
-                            onClick = {
-                                isSignUpMode = !isSignUpMode
-                                localError = null
-                                onClearMessages()
-                            },
-                            modifier = Modifier.testTag("toggle_auth_mode_button")
-                        ) {
-                            Text(
-                                text = if (isSignUpMode) MadadStrings.signInLink.get(lang) else MadadStrings.signUpLink.get(lang),
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = BrandPrimary
+                            LanguageTogglePill(
+                                lang = lang,
+                                onToggle = onToggleLanguage
                             )
                         }
-                    }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
+                        MadadBrandHeader(lang = lang, showTagline = false)
+                        Spacer(modifier = Modifier.height(20.dp))
 
-                    OutlinedButton(
-                        onClick = onEnterDemoMode,
-                        shape = RoundedCornerShape(28.dp),
-                        border = BorderStroke(1.dp, BrandSecondary.copy(alpha = 0.6f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("login_demo_mode_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.PlayCircleOutline,
-                            contentDescription = null,
-                            tint = BrandSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = MadadStrings.enterDemoMode.get(lang),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = BrandSecondary
-                        )
-                    }
+                        Column(
+                            modifier = Modifier.widthIn(max = 440.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = roleAccent.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, roleAccent.copy(alpha = 0.35f)),
+                                modifier = Modifier.testTag(if (isProviderFlow) "provider_role_badge" else "buyer_role_badge")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isProviderFlow) Icons.Outlined.WorkOutline else Icons.Outlined.ShoppingBag,
+                                        contentDescription = null,
+                                        tint = roleAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (isProviderFlow) {
+                                            MadadStrings.serviceProviderBadge.get(lang)
+                                        } else {
+                                            MadadStrings.serviceBuyerBadge.get(lang)
+                                        },
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp
+                                        ),
+                                        color = roleAccent
+                                    )
+                                }
+                            }
 
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Text(
+                                text = when {
+                                    isProviderFlow && isSignUpMode -> MadadStrings.providerRegisterTitle.get(lang)
+                                    isProviderFlow -> MadadStrings.providerPortalTitle.get(lang)
+                                    isSignUpMode -> MadadStrings.buyerSignUpTitle.get(lang)
+                                    else -> MadadStrings.buyerLoginTitle.get(lang)
+                                },
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 28.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onBackground,
+                                textAlign = TextAlign.Center
+                            )
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            Text(
+                                text = when {
+                                    isProviderFlow && isSignUpMode -> MadadStrings.providerRegisterSubtitle.get(lang)
+                                    isProviderFlow -> MadadStrings.providerPortalSubtitle.get(lang)
+                                    isSignUpMode -> MadadStrings.buyerSignUpSubtitle.get(lang)
+                                    else -> MadadStrings.buyerLoginSubtitle.get(lang)
+                                },
+                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+
+                            if (isProviderFlow) {
+                                Spacer(modifier = Modifier.height(16.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(28.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, roleAccent.copy(alpha = 0.25f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        val signInSelected = !isSignUpMode
+                                        Surface(
+                                            onClick = {
+                                                if (isSignUpMode) {
+                                                    isSignUpMode = false
+                                                    localError = null
+                                                    onClearMessages()
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(24.dp),
+                                            color = if (signInSelected) roleAccent else Color.Transparent,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("provider_mode_signin_tab")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = MadadStrings.providerTabSignIn.get(lang),
+                                                    style = MaterialTheme.typography.labelLarge.copy(
+                                                        fontWeight = FontWeight.Bold
+                                                    ),
+                                                    color = if (signInSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            onClick = {
+                                                if (!isSignUpMode) {
+                                                    isSignUpMode = true
+                                                    localError = null
+                                                    onClearMessages()
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(24.dp),
+                                            color = if (!signInSelected) roleAccent else Color.Transparent,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("provider_mode_register_tab")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = MadadStrings.providerTabRegister.get(lang),
+                                                    style = MaterialTheme.typography.labelLarge.copy(
+                                                        fontWeight = FontWeight.Bold
+                                                    ),
+                                                    color = if (!signInSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (isSignUpMode) {
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        listOf(
+                                            MadadStrings.providerStepAccount.get(lang) to true,
+                                            MadadStrings.providerStepDetails.get(lang) to false,
+                                            MadadStrings.providerStepPhotos.get(lang) to false
+                                        ).forEach { (stepLabel, active) ->
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = if (active) roleAccent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (active) roleAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                                ),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text(
+                                                    text = stepLabel,
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                                        fontSize = 11.sp
+                                                    ),
+                                                    color = if (active) roleAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    textAlign = TextAlign.Center,
+                                                    maxLines = 1,
+                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(20.dp))
+
+                            val fieldColors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                                focusedBorderColor = roleAccent,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                            )
+
+                            if (isSignUpMode) {
+                                OutlinedTextField(
+                                    value = fullName,
+                                    onValueChange = {
+                                        fullName = it
+                                        localError = null
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(28.dp),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Person,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    placeholder = { Text(MadadStrings.fullNameLabel.get(lang)) },
+                                    colors = fieldColors,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("signup_name_input")
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+
+                                OutlinedTextField(
+                                    value = phoneInput,
+                                    onValueChange = {
+                                        phoneInput = it
+                                        localError = null
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(28.dp),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Phone,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    placeholder = { Text(MadadStrings.optionalPhoneLabel.get(lang)) },
+                                    colors = fieldColors,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("login_phone_input")
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                            }
+
+                            OutlinedTextField(
+                                value = emailInput,
+                                onValueChange = {
+                                    emailInput = it
+                                    localError = null
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(28.dp),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Email,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                placeholder = { Text(MadadStrings.emailLabel.get(lang)) },
+                                colors = fieldColors,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("login_email_input")
+                            )
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            OutlinedTextField(
+                                value = passwordInput,
+                                onValueChange = {
+                                    passwordInput = it
+                                    localError = null
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(28.dp),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Lock,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { passwordVisible = !passwordVisible },
+                                        modifier = Modifier.testTag("password_visibility_toggle")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                            contentDescription = if (passwordVisible) {
+                                                MadadStrings.hidePasswordDesc.get(lang)
+                                            } else {
+                                                MadadStrings.showPasswordDesc.get(lang)
+                                            },
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                },
+                                placeholder = { Text(MadadStrings.passwordLabel.get(lang)) },
+                                colors = fieldColors,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("login_password_input")
+                            )
+
+                            if (!isSignUpMode) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp, bottom = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(
+                                            checked = rememberMe,
+                                            onCheckedChange = { rememberMe = it },
+                                            colors = CheckboxDefaults.colors(
+                                                checkedColor = BrandPrimary,
+                                                uncheckedColor = MaterialTheme.colorScheme.outline
+                                            ),
+                                            modifier = Modifier.testTag("remember_me_checkbox")
+                                        )
+                                        Text(
+                                            text = MadadStrings.rememberMe.get(lang),
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+
+                                    TextButton(
+                                        onClick = { triggerForgotPassword() },
+                                        enabled = !isLoading,
+                                        modifier = Modifier.testTag("forgot_password_button")
+                                    ) {
+                                        Text(
+                                            text = MadadStrings.forgotPassword.get(lang),
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp
+                                            ),
+                                            color = BrandPrimary
+                                        )
+                                    }
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.height(18.dp))
+                            }
+
+                            val displayError = localError ?: authError
+                            if (displayError != null) {
+                                Text(
+                                    text = displayError,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(bottom = 10.dp)
+                                )
+                            }
+
+                            if (infoMessage != null) {
+                                Text(
+                                    text = infoMessage,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = BrandSecondary,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(bottom = 10.dp)
+                                )
+                            }
+
+                            GradientPillButton(
+                                text = when {
+                                    isProviderFlow && isSignUpMode -> MadadStrings.providerStartVerificationCta.get(lang)
+                                    isSignUpMode -> MadadStrings.signUpButton.get(lang)
+                                    else -> MadadStrings.signInButton.get(lang)
+                                },
+                                isLoading = isLoading,
+                                onClick = { validateAndSubmit() },
+                                modifier = Modifier.testTag("email_auth_submit_button")
+                            )
+
+                            Spacer(modifier = Modifier.height(18.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                HorizontalDivider(
+                                    modifier = Modifier.weight(1f),
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                                )
+                                Text(
+                                    text = MadadStrings.orContinueWith.get(lang),
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 14.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                HorizontalDivider(
+                                    modifier = Modifier.weight(1f),
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            GoogleOutlinePillButton(
+                                text = MadadStrings.continueWithGoogleInstant.get(lang),
+                                isLoading = isLoading,
+                                onClick = onSignInWithGoogle,
+                                modifier = Modifier.testTag("google_sign_in_button")
+                            )
+
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    onClick = onContinueWithPhone,
+                                    enabled = !isLoading,
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    shadowElevation = 3.dp,
+                                    border = BorderStroke(1.2.dp, BrandPrimary.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .testTag("login_phone_sign_in_button")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Phone,
+                                            contentDescription = MadadStrings.continueWithPhone.get(lang),
+                                            tint = BrandPrimary,
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                    }
+                                }
+
+                                if (isProviderFlow && !isSignUpMode) {
+                                    Surface(
+                                        onClick = onProviderCnicLogin,
+                                        enabled = !isLoading,
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surface,
+                                        shadowElevation = 3.dp,
+                                        border = BorderStroke(1.2.dp, BrandSecondary.copy(alpha = 0.45f)),
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .testTag("login_provider_cnic_button")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Badge,
+                                                contentDescription = MadadStrings.providerCnicLoginButton.get(lang),
+                                                tint = BrandSecondary,
+                                                modifier = Modifier.size(26.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = if (isSignUpMode) MadadStrings.alreadyHaveAccount.get(lang) else MadadStrings.dontHaveAccount.get(lang),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                TextButton(
+                                    onClick = {
+                                        isSignUpMode = !isSignUpMode
+                                        localError = null
+                                        onClearMessages()
+                                    },
+                                    modifier = Modifier.testTag("toggle_auth_mode_button")
+                                ) {
+                                    Text(
+                                        text = when {
+                                            isProviderFlow && isSignUpMode -> MadadStrings.providerTabSignIn.get(lang)
+                                            isProviderFlow -> MadadStrings.providerTabRegister.get(lang)
+                                            isSignUpMode -> MadadStrings.signInLink.get(lang)
+                                            else -> MadadStrings.signUpLink.get(lang)
+                                        },
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = roleAccent
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(16.dp))
+                        }
                     }
                 }
             }
@@ -1241,9 +1382,18 @@ fun VerifyEmailScreen(
     onToggleLanguage: () -> Unit,
     onCheckVerified: () -> Unit,
     onResendVerification: () -> Unit,
-    onEnterDemoMode: () -> Unit,
+    onContinueWithGoogle: () -> Unit,
     onSignOut: () -> Unit
 ) {
+    var resendSecondsLeft by rememberSaveable(userEmail) { mutableIntStateOf(60) }
+
+    LaunchedEffect(resendSecondsLeft) {
+        if (resendSecondsLeft > 0) {
+            delay(1000)
+            resendSecondsLeft -= 1
+        }
+    }
+
     SoftAuthWaveBackground(darkMode = darkMode) {
         Scaffold(
             containerColor = Color.Transparent,
@@ -1255,8 +1405,7 @@ fun VerifyEmailScreen(
                     .padding(innerPadding)
                     .consumeWindowInsets(innerPadding)
                     .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .imePadding(),
+                    .navigationBarsPadding(),
                 contentAlignment = Alignment.TopCenter
             ) {
                 LazyColumn(
@@ -1267,145 +1416,136 @@ fun VerifyEmailScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     item {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    LanguageTogglePill(
-                        lang = lang,
-                        onToggle = onToggleLanguage,
-                        modifier = Modifier.align(Alignment.CenterEnd)
-                    )
-                }
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            LanguageTogglePill(
+                                lang = lang,
+                                onToggle = onToggleLanguage,
+                                modifier = Modifier.align(Alignment.CenterEnd)
+                            )
+                        }
 
-                Spacer(modifier = Modifier.height(16.dp))
-                MadadBrandHeader(lang = lang, showTagline = false)
-                Spacer(modifier = Modifier.height(32.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
+                        MadadBrandHeader(lang = lang, showTagline = false)
+                        Spacer(modifier = Modifier.height(28.dp))
 
-                Surface(
-                    shape = CircleShape,
-                    color = BrandPrimary.copy(alpha = 0.12f),
-                    modifier = Modifier.size(88.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Outlined.MarkEmailRead,
-                            contentDescription = null,
-                            tint = BrandPrimary,
-                            modifier = Modifier.size(44.dp)
-                        )
-                    }
-                }
+                        Surface(
+                            shape = CircleShape,
+                            color = BrandPrimary.copy(alpha = 0.12f),
+                            modifier = Modifier.size(84.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.MarkEmailRead,
+                                    contentDescription = null,
+                                    tint = BrandPrimary,
+                                    modifier = Modifier.size(42.dp)
+                                )
+                            }
+                        }
 
-                Spacer(modifier = Modifier.height(22.dp))
+                        Spacer(modifier = Modifier.height(20.dp))
 
-                Column(
-                    modifier = Modifier.widthIn(max = 440.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = MadadStrings.verifyEmailTitle.get(lang),
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 26.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onBackground,
-                        textAlign = TextAlign.Center
-                    )
+                        Column(
+                            modifier = Modifier.widthIn(max = 440.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = MadadStrings.verifyEmailTitle.get(lang),
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 26.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onBackground,
+                                textAlign = TextAlign.Center
+                            )
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
 
-                    if (userEmail.isNotBlank()) {
-                        Text(
-                            text = userEmail,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = BrandPrimary,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                    }
+                            if (userEmail.isNotBlank()) {
+                                Text(
+                                    text = userEmail,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = BrandPrimary,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                            }
 
-                    Text(
-                        text = MadadStrings.verifyEmailSubtitle.get(lang),
-                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
+                            Text(
+                                text = MadadStrings.verifyEmailSubtitle.get(lang),
+                                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
 
-                    if (statusMessage != null) {
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text(
-                            text = statusMessage,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (isError) MaterialTheme.colorScheme.error else BrandSecondary,
-                            textAlign = TextAlign.Center
-                        )
-                    }
+                            if (statusMessage != null) {
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Text(
+                                    text = statusMessage,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (isError) MaterialTheme.colorScheme.error else BrandSecondary,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
 
-                    Spacer(modifier = Modifier.height(26.dp))
+                            Spacer(modifier = Modifier.height(22.dp))
 
-                    GradientPillButton(
-                        text = MadadStrings.iveVerifiedContinue.get(lang),
-                        isLoading = isLoading,
-                        onClick = onCheckVerified,
-                        modifier = Modifier.testTag("verify_email_continue_button")
-                    )
+                            GradientPillButton(
+                                text = MadadStrings.iveVerifiedContinue.get(lang),
+                                isLoading = isLoading,
+                                onClick = onCheckVerified,
+                                modifier = Modifier.testTag("verify_email_continue_button")
+                            )
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                            Spacer(modifier = Modifier.height(12.dp))
 
-                    OutlinedButton(
-                        onClick = onResendVerification,
-                        enabled = !isLoading,
-                        shape = RoundedCornerShape(28.dp),
-                        border = BorderStroke(1.dp, BrandPrimary),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("resend_verification_button")
-                    ) {
-                        Text(
-                            text = MadadStrings.resendVerification.get(lang),
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                            color = BrandPrimary
-                        )
-                    }
+                            OutlinedButton(
+                                onClick = {
+                                    resendSecondsLeft = 60
+                                    onResendVerification()
+                                },
+                                enabled = !isLoading && resendSecondsLeft == 0,
+                                shape = RoundedCornerShape(28.dp),
+                                border = BorderStroke(1.dp, if (resendSecondsLeft == 0) BrandPrimary else MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("resend_verification_button")
+                            ) {
+                                Text(
+                                    text = if (resendSecondsLeft > 0) {
+                                        "${MadadStrings.resendEmailInPrefix.get(lang)}${resendSecondsLeft}s"
+                                    } else {
+                                        MadadStrings.resendVerification.get(lang)
+                                    },
+                                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                                    color = if (resendSecondsLeft == 0) BrandPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(12.dp))
 
-                    TextButton(
-                        onClick = onSignOut,
-                        enabled = !isLoading,
-                        modifier = Modifier.testTag("verify_email_sign_out_button")
-                    ) {
-                        Text(
-                            text = MadadStrings.useAnotherAccount.get(lang),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                            GoogleOutlinePillButton(
+                                text = MadadStrings.continueWithGoogleInstant.get(lang),
+                                isLoading = isLoading,
+                                onClick = onContinueWithGoogle,
+                                modifier = Modifier.testTag("verify_email_google_button")
+                            )
 
-                    Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(12.dp))
 
-                    OutlinedButton(
-                        onClick = onEnterDemoMode,
-                        shape = RoundedCornerShape(28.dp),
-                        border = BorderStroke(1.dp, BrandSecondary.copy(alpha = 0.6f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("verify_demo_mode_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.PlayCircleOutline,
-                            contentDescription = null,
-                            tint = BrandSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = MadadStrings.enterDemoMode.get(lang),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = BrandSecondary
-                        )
-                    }
-                }
+                            TextButton(
+                                onClick = onSignOut,
+                                enabled = !isLoading,
+                                modifier = Modifier.testTag("verify_email_sign_out_button")
+                            ) {
+                                Text(
+                                    text = MadadStrings.useAnotherAccount.get(lang),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1426,8 +1566,13 @@ fun PhoneAuthScreen(
     onToggleLanguage: () -> Unit,
     onSendOtp: (normalizedE164: String, isResend: Boolean) -> Unit,
     onVerifyOtp: (otpCode: String) -> Unit,
+    onContinueWithGoogle: () -> Unit,
     onChangePhone: () -> Unit,
-    onEnterDemoMode: () -> Unit
+    linkModeTitle: String? = null,
+    linkModeSubtitle: String? = null,
+    showGoogleAlternative: Boolean = true,
+    showContinueLaterFallback: Boolean = false,
+    onContinueLater: (() -> Unit)? = null
 ) {
     BackHandler {
         if (otpSentPhoneE164 != null) onChangePhone() else onBack()
@@ -1538,10 +1683,10 @@ fun PhoneAuthScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = if (otpSentPhoneE164 == null) {
-                                    MadadStrings.phoneAuthTitle.get(lang)
-                                } else {
-                                    MadadStrings.enterOtpTitle.get(lang)
+                                text = when {
+                                    otpSentPhoneE164 != null -> MadadStrings.enterOtpTitle.get(lang)
+                                    !linkModeTitle.isNullOrBlank() -> linkModeTitle
+                                    else -> MadadStrings.phoneAuthTitle.get(lang)
                                 },
                                 style = MaterialTheme.typography.headlineMedium.copy(
                                     fontWeight = FontWeight.ExtraBold,
@@ -1554,10 +1699,10 @@ fun PhoneAuthScreen(
                             Spacer(modifier = Modifier.height(8.dp))
 
                             Text(
-                                text = if (otpSentPhoneE164 == null) {
-                                    MadadStrings.phoneAuthSubtitle.get(lang)
-                                } else {
-                                    MadadStrings.otpSentToPrefix.get(lang) + MobileSessionSecurity.maskPhoneE164(otpSentPhoneE164)
+                                text = when {
+                                    otpSentPhoneE164 != null -> MadadStrings.otpSentToPrefix.get(lang) + MobileSessionSecurity.maskPhoneE164(otpSentPhoneE164)
+                                    !linkModeSubtitle.isNullOrBlank() -> linkModeSubtitle
+                                    else -> MadadStrings.phoneAuthSubtitle.get(lang)
                                 },
                                 style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1631,13 +1776,21 @@ fun PhoneAuthScreen(
 
                             val displayError = localError ?: authError
                             if (!displayError.isNullOrBlank()) {
-                                Text(
-                                    text = displayError,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.error,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(bottom = 10.dp)
-                                )
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 12.dp)
+                                ) {
+                                    Text(
+                                        text = displayError,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                    )
+                                }
                             }
 
                             if (!infoMessage.isNullOrBlank()) {
@@ -1709,6 +1862,31 @@ fun PhoneAuthScreen(
                                 }
                             }
 
+                            if (showGoogleAlternative) {
+                                Spacer(modifier = Modifier.height(14.dp))
+                                GoogleOutlinePillButton(
+                                    text = MadadStrings.continueWithGoogleInstant.get(lang),
+                                    isLoading = isLoading,
+                                    onClick = onContinueWithGoogle,
+                                    modifier = Modifier.testTag("phone_auth_google_fallback_button")
+                                )
+                            }
+
+                            if (showContinueLaterFallback && onContinueLater != null) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                TextButton(
+                                    onClick = onContinueLater,
+                                    modifier = Modifier.testTag("phone_auth_continue_later_button")
+                                ) {
+                                    Text(
+                                        text = MadadStrings.continueWithoutSmsFallback.get(lang),
+                                        color = BrandPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+
                             Spacer(modifier = Modifier.height(14.dp))
 
                             Surface(
@@ -1736,31 +1914,6 @@ fun PhoneAuthScreen(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(14.dp))
-
-                            OutlinedButton(
-                                onClick = onEnterDemoMode,
-                                shape = RoundedCornerShape(28.dp),
-                                border = BorderStroke(1.dp, BrandSecondary.copy(alpha = 0.6f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp)
-                                    .testTag("phone_auth_demo_mode_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.PlayCircleOutline,
-                                    contentDescription = null,
-                                    tint = BrandSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = MadadStrings.enterDemoMode.get(lang),
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = BrandSecondary
-                                )
-                            }
-
                             Spacer(modifier = Modifier.height(16.dp))
                         }
                     }
@@ -1769,3 +1922,475 @@ fun PhoneAuthScreen(
         }
     }
 }
+
+@Composable
+fun ProviderCnicLoginScreen(
+    lang: AppLanguage,
+    darkMode: Boolean,
+    isLoading: Boolean,
+    authError: String?,
+    verifiedAwaitingCloudMeta: ProviderCredentialMetadata?,
+    onBack: () -> Unit,
+    onToggleLanguage: () -> Unit,
+    onCredentialsVerified: (ProviderCredentialMetadata, String) -> Unit,
+    onContinueWithGoogle: () -> Unit,
+    onContinueWithPhone: (String) -> Unit
+) {
+    BackHandler { onBack() }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var cnicDigits by rememberSaveable { mutableStateOf("") }
+    var passwordInput by rememberSaveable { mutableStateOf("") }
+    var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    var checking by remember { mutableStateOf(false) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    fun submitCnicLogin() {
+        localError = null
+        if (!ProviderCredentialStore.isValidCnic(cnicDigits)) {
+            localError = MadadStrings.invalidCnicError.get(lang)
+            return
+        }
+        if (passwordInput.length < 6) {
+            localError = MadadStrings.shortPasswordError.get(lang)
+            return
+        }
+        checking = true
+        scope.launch {
+            val result = ProviderCredentialStore.verifyCredentials(
+                context = context,
+                rawCnic = cnicDigits,
+                rawPassword = passwordInput
+            )
+            checking = false
+            when (result) {
+                is ProviderAuthCheckResult.Success -> {
+                    onCredentialsVerified(result.metadata, passwordInput)
+                }
+                ProviderAuthCheckResult.NotFound -> {
+                    localError = MadadStrings.providerCnicNotFoundError.get(lang)
+                }
+                ProviderAuthCheckResult.WrongPassword -> {
+                    localError = MadadStrings.providerCnicWrongPasswordError.get(lang)
+                }
+                is ProviderAuthCheckResult.LockedOut -> {
+                    localError = "${MadadStrings.providerCnicLockedPrefix.get(lang)}${result.secondsRemaining}s"
+                }
+            }
+        }
+    }
+
+    SoftAuthWaveBackground(darkMode = darkMode) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0)
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding(),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .widthIn(max = 560.dp)
+                        .fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                onClick = onBack,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface,
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("provider_cnic_back_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = MadadStrings.backContentDesc.get(lang),
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                            LanguageTogglePill(lang = lang, onToggle = onToggleLanguage)
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        MadadBrandHeader(lang = lang, showTagline = false)
+                        Spacer(modifier = Modifier.height(20.dp))
+
+                        Column(
+                            modifier = Modifier.widthIn(max = 440.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = BrandSecondary.copy(alpha = 0.14f),
+                                modifier = Modifier.size(64.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Badge,
+                                        contentDescription = null,
+                                        tint = BrandSecondary,
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            Text(
+                                text = MadadStrings.providerCnicLoginTitle.get(lang),
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 26.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onBackground,
+                                textAlign = TextAlign.Center
+                            )
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            Text(
+                                text = MadadStrings.providerCnicLoginSubtitle.get(lang),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+
+                            Spacer(modifier = Modifier.height(22.dp))
+
+                            val fieldColors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                                focusedBorderColor = BrandPrimary,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                            )
+
+                            OutlinedTextField(
+                                value = cnicDigits,
+                                onValueChange = {
+                                    cnicDigits = ProviderCredentialStore.normalizeCnicDigits(it)
+                                    localError = null
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(28.dp),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                visualTransformation = CnicVisualTransformation,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Badge,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                label = { Text(MadadStrings.cnicNumberLabel.get(lang)) },
+                                placeholder = { Text(MadadStrings.cnicPlaceholder.get(lang)) },
+                                colors = fieldColors,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("provider_cnic_login_input")
+                            )
+
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            OutlinedTextField(
+                                value = passwordInput,
+                                onValueChange = {
+                                    passwordInput = it
+                                    localError = null
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(28.dp),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Lock,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { passwordVisible = !passwordVisible },
+                                        modifier = Modifier.testTag("provider_cnic_password_toggle")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                            contentDescription = if (passwordVisible) {
+                                                MadadStrings.hidePasswordDesc.get(lang)
+                                            } else {
+                                                MadadStrings.showPasswordDesc.get(lang)
+                                            }
+                                        )
+                                    }
+                                },
+                                label = { Text(MadadStrings.passwordLabel.get(lang)) },
+                                colors = fieldColors,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("provider_cnic_login_password_input")
+                            )
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            val displayErr = localError ?: authError
+                            if (displayErr != null) {
+                                Text(
+                                    text = displayErr,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(bottom = 12.dp)
+                                )
+                            }
+
+                            if (verifiedAwaitingCloudMeta != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = BrandSecondary.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, BrandSecondary.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 14.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = MadadStrings.providerCnicVerifiedCloudPrompt.get(lang),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        if (verifiedAwaitingCloudMeta.providerName.isNotBlank()) {
+                                            Text(
+                                                text = "${verifiedAwaitingCloudMeta.providerName} • ${verifiedAwaitingCloudMeta.maskedCnic}",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                color = BrandSecondary
+                                            )
+                                        }
+                                        GoogleOutlinePillButton(
+                                            text = MadadStrings.continueWithGoogleInstant.get(lang),
+                                            isLoading = isLoading,
+                                            onClick = onContinueWithGoogle,
+                                            modifier = Modifier.testTag("provider_cnic_cloud_google_btn")
+                                        )
+                                        PhoneOutlinePillButton(
+                                            text = MadadStrings.continueWithPhone.get(lang),
+                                            isLoading = isLoading,
+                                            onClick = { onContinueWithPhone(verifiedAwaitingCloudMeta.phoneE164) },
+                                            modifier = Modifier.testTag("provider_cnic_cloud_phone_btn")
+                                        )
+                                    }
+                                }
+                            } else {
+                                GradientPillButton(
+                                    text = MadadStrings.providerCnicLoginCta.get(lang),
+                                    isLoading = isLoading || checking,
+                                    onClick = { submitCnicLogin() },
+                                    modifier = Modifier.testTag("provider_cnic_login_submit_button")
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(20.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun RoleSelectionScreen(
+    lang: AppLanguage,
+    darkMode: Boolean,
+    onBack: () -> Unit,
+    onToggleLanguage: () -> Unit,
+    onSelectBuyer: () -> Unit,
+    onSelectProvider: () -> Unit
+) {
+    BackHandler { onBack() }
+
+    SoftAuthWaveBackground(darkMode = darkMode) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0)
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .widthIn(max = 560.dp)
+                        .fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                onClick = onBack,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface,
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("role_select_back_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                        contentDescription = MadadStrings.backContentDesc.get(lang),
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                            LanguageTogglePill(lang = lang, onToggle = onToggleLanguage)
+                        }
+
+                        Spacer(modifier = Modifier.height(20.dp))
+                        MadadBrandHeader(lang = lang, showTagline = false)
+                        Spacer(modifier = Modifier.height(26.dp))
+
+                        Text(
+                            text = MadadStrings.roleSelectTitle.get(lang),
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 26.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onBackground,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Text(
+                            text = MadadStrings.roleSelectSubtitle.get(lang),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Spacer(modifier = Modifier.height(28.dp))
+
+                        RoleChoiceCard(
+                            title = MadadStrings.continueAsBuyerTitle.get(lang),
+                            subtitle = MadadStrings.continueAsBuyerSubtitle.get(lang),
+                            icon = Icons.Outlined.ShoppingBag,
+                            accent = BrandPrimary,
+                            onClick = onSelectBuyer,
+                            modifier = Modifier.testTag("role_select_buyer_card")
+                        )
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        RoleChoiceCard(
+                            title = MadadStrings.continueAsProviderTitle.get(lang),
+                            subtitle = MadadStrings.continueAsProviderSubtitle.get(lang),
+                            icon = Icons.Outlined.WorkOutline,
+                            accent = BrandSecondary,
+                            onClick = onSelectProvider,
+                            modifier = Modifier.testTag("role_select_provider_card")
+                        )
+
+                        Spacer(modifier = Modifier.height(24.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoleChoiceCard(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.5.dp, accent.copy(alpha = 0.38f)),
+        shadowElevation = 3.dp,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
+
+

@@ -48,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -219,7 +220,7 @@ fun AccountSecurityScreen(
                                 }
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "${primaryDevice?.userAgent ?: "MADAD Android"} • ${primaryDevice?.location ?: "Mardan, PK"}",
+                                    text = "${primaryDevice?.userAgent ?: "MADAD Android"} • ${primaryDevice?.location ?: "Pakistan"}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -232,7 +233,11 @@ fun AccountSecurityScreen(
                 item {
                     Card(
                         shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = BrandPrimary.copy(alpha = 0.06f)),
+                        colors = CardDefaults.cardColors(
+                            containerColor = BrandPrimary.copy(alpha = 0.08f)
+                                .compositeOver(MaterialTheme.colorScheme.surface)
+                        ),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                         border = BorderStroke(1.dp, BrandPrimary.copy(alpha = 0.22f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {

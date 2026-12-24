@@ -24,18 +24,31 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+data class PakistanCityMeta(
+    val cityKey: String,
+    val nameEn: String,
+    val nameUr: String,
+    val provinceEn: String,
+    val centerLat: Double,
+    val centerLng: Double,
+    val defaultAreaId: String,
+    val showPinOnMap: Boolean = true
+)
+
 data class MardanAreaCoords(
     val areaId: String,
     val nameEn: String,
     val nameUr: String,
     val lat: Double,
-    val lng: Double
+    val lng: Double,
+    val city: String = "Mardan"
 )
 
 data class GpsLocationMatch(
     val areaId: String,
     val areaNameEn: String,
     val areaNameUr: String,
+    val city: String,
     val distanceKm: Double,
     val latitude: Double,
     val longitude: Double,
@@ -43,19 +56,131 @@ data class GpsLocationMatch(
 )
 
 object LocationHelper {
-    val MARDAN_COORDS = listOf(
-        MardanAreaCoords("sheikh_maltoon", "Sheikh Maltoon Town", "شیخ ملتون ٹاؤن", 34.1806, 72.0195),
-        MardanAreaCoords("par_hoti", "Par Hoti", "پار ہوتی", 34.2055, 72.0545),
-        MardanAreaCoords("city_bazaar", "City Center / Bazaar", "سٹی سینٹر / بازار", 34.1986, 72.0404),
-        MardanAreaCoords("baghdada", "Baghdada", "بغدادہ", 34.2122, 72.0258),
-        MardanAreaCoords("gujar_garhi", "Gujar Garhi", "گوجر گڑھی", 34.2335, 72.0110),
-        MardanAreaCoords("college_chowk", "College Chowk", "کالج چوک", 34.1950, 72.0470),
-        MardanAreaCoords("takht_bhai_road", "Takht Bhai Road", "تخت بھائی روڈ", 34.2280, 71.9950)
+    val PAKISTAN_CITIES = listOf(
+        PakistanCityMeta("Islamabad", "Islamabad", "اسلام آباد", "ICT", 33.6844, 73.0479, "isb_blue_area", true),
+        PakistanCityMeta("Rawalpindi", "Rawalpindi", "راولپنڈی", "Punjab", 33.5651, 73.0169, "rwp_saddar", false),
+        PakistanCityMeta("Lahore", "Lahore", "لاہور", "Punjab", 31.5204, 74.3587, "lhr_gulberg", true),
+        PakistanCityMeta("Karachi", "Karachi", "کراچی", "Sindh", 24.8607, 67.0011, "khi_clifton", true),
+        PakistanCityMeta("Peshawar", "Peshawar", "پشاور", "KPK", 34.0151, 71.5249, "psh_hayatabad", true),
+        PakistanCityMeta("Mardan", "Mardan", "مردان", "KPK", 34.1986, 72.0404, "city_bazaar", false),
+        PakistanCityMeta("Faisalabad", "Faisalabad", "فیصل آباد", "Punjab", 31.4504, 73.1350, "fsd_d_ground", false),
+        PakistanCityMeta("Multan", "Multan", "ملتان", "Punjab", 30.1575, 71.5249, "mux_cantt", true),
+        PakistanCityMeta("Quetta", "Quetta", "کوئٹہ", "Balochistan", 30.1798, 66.9750, "uet_jinnah_town", true),
+        PakistanCityMeta("Hyderabad", "Hyderabad", "حیدرآباد", "Sindh", 25.3960, 68.3578, "hyd_latifabad", true),
+        PakistanCityMeta("Abbottabad", "Abbottabad", "ایبٹ آباد", "KPK", 34.1688, 73.2215, "abt_supply", false),
+        PakistanCityMeta("Gujranwala", "Gujranwala", "گوجرانوالہ", "Punjab", 32.1877, 74.1945, "guj_model_town", false),
+        PakistanCityMeta("Sialkot", "Sialkot", "سیالکوٹ", "Punjab", 32.4945, 74.5229, "skt_cantt", false),
+        PakistanCityMeta("Swat", "Swat", "سوات", "KPK", 34.7717, 72.3602, "swt_mingora", false)
     )
 
+    val PAKISTAN_AREA_COORDS = listOf(
+        // Islamabad
+        MardanAreaCoords("isb_blue_area", "Blue Area", "بلیو ایریا", 33.7104, 73.0551, "Islamabad"),
+        MardanAreaCoords("isb_f6_f7", "F-6 / F-7 Markaz", "ایف 6 / ایف 7 مرکز", 33.7294, 73.0680, "Islamabad"),
+        MardanAreaCoords("isb_g9_g10", "G-9 / G-10 Markaz", "جی 9 / جی 10 مرکز", 33.6889, 73.0156, "Islamabad"),
+        MardanAreaCoords("isb_dha", "DHA Islamabad", "ڈی ایچ اے اسلام آباد", 33.5361, 73.1534, "Islamabad"),
+        MardanAreaCoords("isb_bahria", "Bahria Town", "بحریہ ٹاؤن", 33.5225, 73.0951, "Islamabad"),
+
+        // Rawalpindi (Pindi)
+        MardanAreaCoords("rwp_saddar", "Saddar", "صدر", 33.5973, 73.0479, "Rawalpindi"),
+        MardanAreaCoords("rwp_satellite", "Satellite Town", "سیٹلائٹ ٹاؤن", 33.6362, 73.0715, "Rawalpindi"),
+        MardanAreaCoords("rwp_commercial", "Commercial Market", "کمرشل مارکیٹ", 33.6416, 73.0695, "Rawalpindi"),
+        MardanAreaCoords("rwp_chaklala", "Chaklala Scheme 3", "چکلالہ اسکیم 3", 33.5931, 73.0965, "Rawalpindi"),
+        MardanAreaCoords("rwp_adiala", "Adiala Road", "اڈیالہ روڈ", 33.5416, 73.0355, "Rawalpindi"),
+
+        // Lahore
+        MardanAreaCoords("lhr_gulberg", "Gulberg", "گلبرگ", 31.5122, 74.3516, "Lahore"),
+        MardanAreaCoords("lhr_dha", "DHA Lahore", "ڈی ایچ اے لاہور", 31.4715, 74.4079, "Lahore"),
+        MardanAreaCoords("lhr_model_town", "Model Town", "ماڈل ٹاؤن", 31.4826, 74.3248, "Lahore"),
+        MardanAreaCoords("lhr_johar_town", "Johar Town", "جوہر ٹاؤن", 31.4697, 74.2728, "Lahore"),
+        MardanAreaCoords("lhr_mall_road", "Mall Road / Anarkali", "مال روڈ / انارکلی", 31.5680, 74.3106, "Lahore"),
+
+        // Karachi
+        MardanAreaCoords("khi_clifton", "Clifton / DHA", "کلفٹن / ڈی ایچ اے", 24.8138, 67.0300, "Karachi"),
+        MardanAreaCoords("khi_gulshan", "Gulshan-e-Iqbal", "گلشنِ اقبال", 24.9180, 67.0971, "Karachi"),
+        MardanAreaCoords("khi_nazimabad", "North Nazimabad", "نارتھ ناظم آباد", 24.9372, 67.0422, "Karachi"),
+        MardanAreaCoords("khi_pechs", "PECHS / Tariq Road", "پی ای سی ایچ ایس / طارق روڈ", 24.8719, 67.0604, "Karachi"),
+        MardanAreaCoords("khi_saddar", "Saddar", "صدر", 24.8607, 67.0290, "Karachi"),
+
+        // Peshawar
+        MardanAreaCoords("psh_hayatabad", "Hayatabad", "حیات آباد", 33.9977, 71.4342, "Peshawar"),
+        MardanAreaCoords("psh_university_town", "University Town", "یونیورسٹی ٹاؤن", 34.0005, 71.4959, "Peshawar"),
+        MardanAreaCoords("psh_saddar", "Saddar", "صدر", 34.0080, 71.5414, "Peshawar"),
+        MardanAreaCoords("psh_warsak", "Warsak Road", "ورسک روڈ", 34.0410, 71.5310, "Peshawar"),
+        MardanAreaCoords("psh_ring_road", "Ring Road / GT Road", "رنگ روڈ / جی ٹی روڈ", 33.9885, 71.5855, "Peshawar"),
+
+        // Mardan (original IDs preserved for Firestore compatibility)
+        MardanAreaCoords("sheikh_maltoon", "Sheikh Maltoon Town", "شیخ ملتون ٹاؤن", 34.1806, 72.0195, "Mardan"),
+        MardanAreaCoords("par_hoti", "Par Hoti", "پار ہوتی", 34.2055, 72.0545, "Mardan"),
+        MardanAreaCoords("city_bazaar", "City Bazaar", "سٹی بازار", 34.1986, 72.0404, "Mardan"),
+        MardanAreaCoords("baghdada", "Baghdada", "بغدادہ", 34.2122, 72.0258, "Mardan"),
+        MardanAreaCoords("gujar_garhi", "Gujar Garhi", "گجر گڑھی", 34.2335, 72.0110, "Mardan"),
+        MardanAreaCoords("college_chowk", "College Chowk / Bank Road", "کالج چوک / بینک روڈ", 34.1950, 72.0470, "Mardan"),
+        MardanAreaCoords("takht_bhai_road", "Takht Bhai Road", "تخت بھائی روڈ", 34.2280, 71.9950, "Mardan"),
+
+        // Faisalabad
+        MardanAreaCoords("fsd_d_ground", "D Ground / Peoples Colony", "ڈی گراؤنڈ / پیپلز کالونی", 31.4106, 73.1128, "Faisalabad"),
+        MardanAreaCoords("fsd_kohinoor", "Kohinoor City", "کوہِ نور سٹی", 31.4136, 73.1180, "Faisalabad"),
+        MardanAreaCoords("fsd_clock_tower", "Clock Tower / Bazaar", "گھنٹہ گھر / بازار", 31.4187, 73.0791, "Faisalabad"),
+        MardanAreaCoords("fsd_madina", "Madina Town", "مدینہ ٹاؤن", 31.4258, 73.1200, "Faisalabad"),
+
+        // Multan
+        MardanAreaCoords("mux_cantt", "Multan Cantt", "ملتان کینٹ", 30.1968, 71.4424, "Multan"),
+        MardanAreaCoords("mux_gulgasht", "Gulgasht Colony", "گلگشت کالونی", 30.2248, 71.4718, "Multan"),
+        MardanAreaCoords("mux_bosan", "Bosan Road", "بوسن روڈ", 30.2512, 71.4912, "Multan"),
+        MardanAreaCoords("mux_hussain_agahi", "Hussain Agahi", "حسین آگاہی", 30.1978, 71.4697, "Multan"),
+
+        // Quetta
+        MardanAreaCoords("uet_jinnah_town", "Jinnah Town", "جناح ٹاؤن", 30.1930, 66.9825, "Quetta"),
+        MardanAreaCoords("uet_satellite", "Satellite Town", "سیٹلائٹ ٹاؤن", 30.1650, 66.9960, "Quetta"),
+        MardanAreaCoords("uet_zarghoon", "Zarghoon Road", "زرغون روڈ", 30.1830, 67.0120, "Quetta"),
+
+        // Hyderabad
+        MardanAreaCoords("hyd_latifabad", "Latifabad", "لطیف آباد", 25.3665, 68.3489, "Hyderabad"),
+        MardanAreaCoords("hyd_qasimabad", "Qasimabad", "قاسم آباد", 25.4008, 68.3327, "Hyderabad"),
+        MardanAreaCoords("hyd_saddar", "Saddar", "صدر", 25.3924, 68.3737, "Hyderabad"),
+
+        // Abbottabad
+        MardanAreaCoords("abt_supply", "Supply Bazaar", "سپلائی بازار", 34.1688, 73.2215, "Abbottabad"),
+        MardanAreaCoords("abt_mandian", "Mandian", "مانڈیاں", 34.1979, 73.2377, "Abbottabad"),
+        MardanAreaCoords("abt_jinnahabad", "Jinnahabad", "جناح آباد", 34.1852, 73.2292, "Abbottabad"),
+
+        // Gujranwala
+        MardanAreaCoords("guj_model_town", "Model Town", "ماڈل ٹاؤن", 32.1617, 74.1883, "Gujranwala"),
+        MardanAreaCoords("guj_satellite", "Satellite Town", "سیٹلائٹ ٹاؤن", 32.1748, 74.1782, "Gujranwala"),
+        MardanAreaCoords("guj_cantt", "Gujranwala Cantt", "گوجرانوالہ کینٹ", 32.2266, 74.1604, "Gujranwala"),
+
+        // Sialkot
+        MardanAreaCoords("skt_cantt", "Sialkot Cantt", "سیالکوٹ کینٹ", 32.5177, 74.5441, "Sialkot"),
+        MardanAreaCoords("skt_kashmir", "Kashmir Road", "کشمیر روڈ", 32.4958, 74.5133, "Sialkot"),
+        MardanAreaCoords("skt_saddar", "Saddar Bazaar", "صدر بازار", 32.5131, 74.5477, "Sialkot"),
+
+        // Swat
+        MardanAreaCoords("swt_mingora", "Mingora City", "مینگورہ سٹی", 34.7717, 72.3602, "Swat"),
+        MardanAreaCoords("swt_saidu", "Saidu Sharif", "سیدو شریف", 34.7495, 72.3578, "Swat")
+    )
+
+    // Backwards-compatible alias for existing callers
+    val MARDAN_COORDS: List<MardanAreaCoords> get() = PAKISTAN_AREA_COORDS
+
+    fun cityDisplayName(cityKey: String, lang: AppLanguage): String {
+        val meta = PAKISTAN_CITIES.firstOrNull { it.cityKey.equals(cityKey, ignoreCase = true) }
+        if (meta == null) return cityKey
+        return if (lang == AppLanguage.UR) meta.nameUr else meta.nameEn
+    }
+
     fun coordsForArea(areaId: String?): MardanAreaCoords {
-        return MARDAN_COORDS.firstOrNull { it.areaId == areaId }
-            ?: MARDAN_COORDS[2] // City Center / Bazaar fallback
+        return PAKISTAN_AREA_COORDS.firstOrNull { it.areaId == areaId }
+            ?: PAKISTAN_AREA_COORDS.first() // Islamabad Blue Area default
+    }
+
+    fun coordsForCity(cityName: String?): PakistanCityMeta? {
+        if (cityName.isNullOrBlank()) return null
+        return PAKISTAN_CITIES.firstOrNull {
+            it.cityKey.equals(cityName, ignoreCase = true) ||
+                it.nameEn.equals(cityName, ignoreCase = true) ||
+                it.nameUr == cityName
+        }
     }
 
     fun hasLocationPermission(context: Context): Boolean {
@@ -70,10 +195,10 @@ object LocationHelper {
         return fine || coarse
     }
 
-    fun findNearestMardanArea(lat: Double, lng: Double): Pair<MardanAreaCoords, Double> {
-        var best = MARDAN_COORDS.first()
+    fun findNearestPakistanArea(lat: Double, lng: Double): Pair<MardanAreaCoords, Double> {
+        var best = PAKISTAN_AREA_COORDS.first()
         var bestDist = haversineKm(lat, lng, best.lat, best.lng)
-        for (candidate in MARDAN_COORDS.drop(1)) {
+        for (candidate in PAKISTAN_AREA_COORDS.drop(1)) {
             val d = haversineKm(lat, lng, candidate.lat, candidate.lng)
             if (d < bestDist) {
                 best = candidate
@@ -82,6 +207,9 @@ object LocationHelper {
         }
         return best to bestDist
     }
+
+    fun findNearestMardanArea(lat: Double, lng: Double): Pair<MardanAreaCoords, Double> =
+        findNearestPakistanArea(lat, lng)
 
     fun haversineKm(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
         val r = 6371.0
@@ -120,15 +248,16 @@ object LocationHelper {
 
         val lat = location.latitude
         val lng = location.longitude
-        val (nearest, distKm) = findNearestMardanArea(lat, lng)
+        val (nearest, distKm) = findNearestPakistanArea(lat, lng)
         val resolvedAddress = reverseGeocodeAddress(context, lat, lng)
-            ?: "${nearest.nameEn}, Mardan (${String.format(Locale.US, "%.4f", lat)}, ${String.format(Locale.US, "%.4f", lng)})"
+            ?: "${nearest.nameEn}, ${nearest.city} (${String.format(Locale.US, "%.4f", lat)}, ${String.format(Locale.US, "%.4f", lng)})"
 
         return Result.success(
             GpsLocationMatch(
                 areaId = nearest.areaId,
                 areaNameEn = nearest.nameEn,
                 areaNameUr = nearest.nameUr,
+                city = nearest.city,
                 distanceKm = distKm,
                 latitude = lat,
                 longitude = lng,
@@ -137,7 +266,7 @@ object LocationHelper {
         )
     }
 
-    private suspend fun reverseGeocodeAddress(
+    suspend fun reverseGeocodeAddress(
         context: Context,
         lat: Double,
         lng: Double
@@ -175,7 +304,8 @@ object LocationHelper {
         val fallback = coordsForArea(areaId)
         val targetLat = lat?.takeIf { it != 0.0 } ?: fallback.lat
         val targetLng = lng?.takeIf { it != 0.0 } ?: fallback.lng
-        val displayLabel = label?.takeIf { it.isNotBlank() } ?: "${fallback.nameEn}, Mardan"
+        val displayLabel = label?.takeIf { it.isNotBlank() }
+            ?: "${fallback.nameEn}, ${fallback.city}, Pakistan"
         val geoUri = Uri.parse(
             "geo:$targetLat,$targetLng?q=$targetLat,$targetLng(${Uri.encode(displayLabel)})"
         )
@@ -187,6 +317,15 @@ object LocationHelper {
             if (!webOk) {
                 Toast.makeText(context, displayLabel, Toast.LENGTH_SHORT).show()
             }
+        }
+    }
+
+    fun openPakistanOverviewInMaps(context: Context) {
+        val geoUri = Uri.parse("geo:30.3753,69.3451?z=5&q=Pakistan")
+        val launchedGeo = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, geoUri)) }.isSuccess
+        if (!launchedGeo) {
+            val webUri = Uri.parse("https://maps.google.com/?ll=30.3753,69.3451&z=5")
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, webUri)) }
         }
     }
 }

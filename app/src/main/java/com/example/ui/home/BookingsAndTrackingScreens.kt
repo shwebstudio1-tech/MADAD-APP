@@ -834,7 +834,7 @@ fun BookingTrackingScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.Verified,
                                             contentDescription = null,
-                                            tint = BrandPrimary,
+                                            tint = BrandSecondary,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
@@ -1379,7 +1379,7 @@ private fun SubmitReviewDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSubmit(rating, comment.trim().ifBlank { "Good service in Mardan" }) },
+                onClick = { onSubmit(rating, comment.trim().ifBlank { "Good service on MADAD" }) },
                 colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary)
             ) {
                 Text(MadadStrings.submitReviewBtn.get(lang))
@@ -1676,9 +1676,11 @@ fun BookingChatScreen(
                                         isMine = isMine,
                                         lang = lang,
                                         onViewOnMap = {
-                                            val areaQuery = Uri.encode("${msg.locationLabel ?: booking.areaLabel}, Mardan, Pakistan")
-                                            val mapIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:34.1986,72.0404?q=$areaQuery"))
-                                            runCatching { context.startActivity(mapIntent) }
+                                            com.example.core.LocationHelper.openAreaOrCoordsInMaps(
+                                                context = context,
+                                                areaId = booking.areaId,
+                                                label = msg.locationLabel ?: booking.areaLabel
+                                            )
                                         }
                                     )
                                 } else {

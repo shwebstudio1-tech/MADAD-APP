@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Plumbing
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.WorkOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -95,6 +96,7 @@ import com.example.ui.DiscoveryFilters
 import com.example.ui.theme.BrandError
 import com.example.ui.theme.BrandPrimary
 import com.example.ui.theme.BrandPrimaryBright
+import com.example.ui.theme.BrandSecondary
 import com.example.ui.theme.BrandWarning
 import com.example.ui.theme.CatCarpenterBrown
 import com.example.ui.theme.CatCleanerCyan
@@ -125,6 +127,7 @@ fun categoryVisualFor(iconKey: String): CategoryVisual = when (iconKey.lowercase
     "cleaning_services" -> CategoryVisual(Icons.Rounded.CleaningServices, CatPlumberBlue)
     "build" -> CategoryVisual(Icons.Rounded.Build, CatMasonOrange)
     "school" -> CategoryVisual(Icons.Rounded.School, CatTutorPurple)
+    "more_horiz" -> CategoryVisual(Icons.Rounded.WorkOutline, BrandPrimary)
     else -> CategoryVisual(Icons.Rounded.Build, BrandPrimary)
 }
 
@@ -146,13 +149,15 @@ fun HomeScreen(
     onSelectCategory: (ServiceCategory) -> Unit,
     onSelectProvider: (ProviderProfile) -> Unit,
     onOpenHelpSupport: () -> Unit = {},
+    hasProviderProfile: Boolean = false,
+    onOpenProviderMode: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val selectedArea = areas.firstOrNull { it.id == selectedAreaId }
     val areaLabel = when {
         selectedArea == null -> MadadStrings.defaultCityMardan.get(lang)
-        lang == AppLanguage.UR -> selectedArea.nameUr
-        else -> selectedArea.nameEn
+        lang == AppLanguage.UR -> "${selectedArea.nameUr}, ${com.example.core.LocationHelper.cityDisplayName(selectedArea.city, lang)}"
+        else -> "${selectedArea.nameEn}, ${com.example.core.LocationHelper.cityDisplayName(selectedArea.city, lang)}"
     }
 
     val filteredCategories = if (filters.searchQuery.isBlank()) {
@@ -462,6 +467,15 @@ fun HomeScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            // Prominent Provider Mode / Earn with MADAD card
+            ProviderModeBannerCard(
+                lang = lang,
+                hasProviderProfile = hasProviderProfile,
+                onClick = onOpenProviderMode
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
             // 24/7 Support Quick Banner Card (Sheet B2)
             SupportQuickBannerCard(
                 lang = lang,
@@ -560,7 +574,7 @@ fun HomeScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.Verified,
                                             contentDescription = null,
-                                            tint = BrandPrimary,
+                                            tint = BrandSecondary,
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
@@ -1007,9 +1021,9 @@ private fun HomeHeroBannerCard(
                     color = BrandPrimary
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
                             text = MadadStrings.trustedPlatformBadge.get(lang),
@@ -1020,12 +1034,20 @@ private fun HomeHeroBannerCard(
                             color = Color.White,
                             maxLines = 1
                         )
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(19.dp)
+                                .clip(CircleShape)
+                                .background(Color.White),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Verified,
+                                contentDescription = MadadStrings.statusVerified.get(lang),
+                                tint = BrandSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
 
@@ -1396,3 +1418,121 @@ private fun SpecialOfferBannerCard(
         }
     }
 }
+
+@Composable
+private fun ProviderModeBannerCard(
+    lang: AppLanguage,
+    hasProviderProfile: Boolean,
+    onClick: () -> Unit
+) {
+    val title = if (hasProviderProfile) {
+        MadadStrings.providerDashboardTitle.get(lang)
+    } else {
+        MadadStrings.providerOnboardingCardTitle.get(lang)
+    }
+    val subtitle = if (hasProviderProfile) {
+        MadadStrings.providerDashboardSubtitle.get(lang)
+    } else {
+        MadadStrings.providerOnboardingCardSubtitle.get(lang)
+    }
+    val ctaLabel = if (hasProviderProfile) {
+        MadadStrings.openDashboardCta.get(lang)
+    } else {
+        MadadStrings.joinNowCta.get(lang)
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(22.dp),
+        shadowElevation = 3.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .testTag("home_provider_mode_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(BrandPrimary, BrandSecondary)
+                    )
+                )
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(50.dp)
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(Color.White.copy(alpha = 0.2f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.WorkOutline,
+                    contentDescription = title,
+                    tint = Color.White,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = MadadStrings.providerModeBadge.get(lang),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp
+                    ),
+                    color = Color.White.copy(alpha = 0.9f),
+                    maxLines = 1
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 17.sp
+                    ),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                    color = Color.White.copy(alpha = 0.92f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color.White
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = ctaLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = BrandPrimary,
+                        maxLines = 1
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = null,
+                        tint = BrandPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
