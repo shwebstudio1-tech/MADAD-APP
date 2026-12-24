@@ -161,24 +161,34 @@ object MadadStrings {
     val signInLink = LocalizedText("Sign In", "سائن ان کریں")
     val verifyEmailTitle = LocalizedText("Verify Your Email", "اپنی ای میل کی تصدیق کریں")
     val verifyEmailSubtitle = LocalizedText(
-        "Firebase sends a verification link (not a 6-digit OTP). Check your Inbox, Spam, or Promotions folder and tap the link to activate your account.",
-        "فائر بیس 6 ہندسوں کا OTP نہیں بلکہ تصدیقی لنک بھیجتا ہے۔ اپنا ان باکس، اسپیم یا پروموشنز فولڈر کھول کر لنک پر کلک کریں۔"
+        "Check your inbox and tap the link to activate your account.",
+        "اپنا ان باکس چیک کریں اور اکاؤنٹ ایکٹیویٹ کرنے کے لیے لنک پر ٹیپ کریں۔"
     )
     val iveVerifiedContinue = LocalizedText("I've Verified — Continue", "تصدیق ہو گئی — جاری رکھیں")
     val resendVerification = LocalizedText("Resend Verification Email", "تصدیقی ای میل دوبارہ بھیجیں")
     val resendEmailInPrefix = LocalizedText("Resend Email in ", "دوبارہ بھیجنے میں وقت: ")
     val emailNotVerifiedYet = LocalizedText(
-        "Your email is not verified yet. Open the link in your Inbox/Spam first, or use Continue with Google.",
-        "آپ کی ای میل ابھی تصدیق نہیں ہوئی۔ پہلے ان باکس/اسپیم میں لنک کھولیں یا گوگل سے فوری لاگ ان کریں۔"
+        "Your email is not verified yet. Open the link in your inbox first, or use Continue with Google.",
+        "آپ کی ای میل ابھی تصدیق نہیں ہوئی۔ پہلے اپنے ان باکس میں موجود لنک کھولیں یا گوگل سے جاری رکھیں۔"
     )
     val verificationResentNote = LocalizedText(
-        "Verification link sent again. Check your Inbox, Spam, or Promotions folder.",
-        "تصدیقی ای میل دوبارہ بھیج دی گئی ہے۔ ان باکس، اسپیم یا پروموشنز فولڈر چیک کریں۔"
+        "Verification link sent. Check your inbox.",
+        "تصدیقی لنک بھیج دیا گیا ہے۔ اپنا ان باکس چیک کریں۔"
+    )
+    val sendingVerificationLink = LocalizedText(
+        "Sending verification link to your inbox...",
+        "آپ کے ان باکس میں تصدیقی لنک بھیجا جا رہا ہے..."
+    )
+    val verificationSentToPrefix = LocalizedText(
+        "Verification link sent to ",
+        "تصدیقی لنک بھیج دیا گیا: "
     )
     val verificationInitialFailedNote = LocalizedText(
-        "Account created, but the email link could not be sent yet. Wait a moment and tap Resend, or use Continue with Google.",
-        "اکاؤنٹ بن گیا ہے مگر تصدیقی لنک ابھی نہیں جا سکا۔ تھوڑی دیر بعد دوبارہ بھیجیں یا گوگل سے فوری لاگ ان کریں۔"
+        "Account created, but the verification link could not be sent yet. Tap Resend below or use Continue with Google.",
+        "اکاؤنٹ بن گیا ہے مگر تصدیقی لنک ابھی نہیں جا سکا۔ نیچے دوبارہ بھیجیں یا گوگل سے جاری رکھیں۔"
     )
+    val editMistypedEmail = LocalizedText("Wrong email? Edit Email", "ای میل غلط ہے؟ ای میل درست کریں")
+    val verifyWithPhoneInstead = LocalizedText("Verify with Phone (+92) Instead", "فون نمبر (+92) سے تصدیق کریں")
     val useAnotherAccount = LocalizedText("Use Another Account", "دوسرا اکاؤنٹ استعمال کریں")
     val heroIllustrationDesc = LocalizedText("Pakistan map and landmark illustration", "پاکستان کا نقشہ اور مینارِ پاکستان")
 

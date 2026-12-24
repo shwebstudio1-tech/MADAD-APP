@@ -8,18 +8,47 @@ import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.FirebaseTooManyRequestsException
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.tasks.await
 import java.util.Locale
+
+data class VerificationEmailState(
+    val isSending: Boolean = false,
+    val targetUid: String = "",
+    val targetEmail: String = "",
+    val lastSentAtMs: Long = 0L,
+    val errorMessage: String? = null,
+    val sentSuccess: Boolean = false
+)
 
 object EmailAuthManager {
     private const val TAG = "EmailAuth"
     private const val RESEND_COOLDOWN_MS = 60_000L
 
+    private val _verificationState = MutableStateFlow(VerificationEmailState())
+    val verificationState: StateFlow<VerificationEmailState> = _verificationState.asStateFlow()
+
     @Volatile
     private var lastVerificationSentAtMs: Long = 0L
+
+    fun cooldownRemainingSec(nowMs: Long = System.currentTimeMillis()): Int {
+        val sentAt = lastVerificationSentAtMs
+        if (sentAt <= 0L) return 0
+        val elapsed = nowMs - sentAt
+        if (elapsed >= RESEND_COOLDOWN_MS) return 0
+        return (((RESEND_COOLDOWN_MS - elapsed) + 999L) / 1000L).toInt().coerceAtLeast(1)
+    }
+
+    fun clearVerificationState() {
+        lastVerificationSentAtMs = 0L
+        _verificationState.value = VerificationEmailState()
+    }
 
     suspend fun signInWithEmail(email: String, password: String): Result<Unit> {
         val cleanEmail = email.trim().lowercase(Locale.US)
@@ -30,7 +59,13 @@ object EmailAuthManager {
             return Result.failure(Exception("Please enter your password."))
         }
         return try {
-            Firebase.auth.signInWithEmailAndPassword(cleanEmail, password).await()
+            val result = Firebase.auth.signInWithEmailAndPassword(cleanEmail, password).await()
+            val user = result.user
+            if (user != null && !user.isEmailVerified) {
+                if (cooldownRemainingSec() == 0) {
+                    sendVerificationEmailInternal(user)
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -45,8 +80,9 @@ object EmailAuthManager {
         email: String,
         password: String
     ): Result<Boolean> {
-        val cleanEmail = email.trim()
+        val cleanEmail = email.trim().lowercase(Locale.US)
         val cleanName = fullName.trim()
+        clearVerificationState()
         return try {
             val result = Firebase.auth.createUserWithEmailAndPassword(cleanEmail, password).await()
             val user = result.user
@@ -64,17 +100,7 @@ object EmailAuthManager {
                         // Profile display name update can retry after verification.
                     }
                 }
-                val sent = try {
-                    Firebase.auth.useAppLanguage()
-                    user.sendEmailVerification().await()
-                    lastVerificationSentAtMs = System.currentTimeMillis()
-                    true
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (BuildConfig.DEBUG) Log.w(TAG, "Verification email failed (${e::class.java.simpleName}): ${e.message}")
-                    false
-                }
+                val sent = sendVerificationEmailInternal(user).isSuccess
                 return Result.success(sent)
             }
             Result.success(false)
@@ -86,12 +112,44 @@ object EmailAuthManager {
         }
     }
 
+    suspend fun ensureVerificationEmailSent(): Result<Boolean> {
+        val initialUser = Firebase.auth.currentUser
+            ?: return Result.failure(IllegalStateException("No active session found. Please sign in again."))
+        runCatching { initialUser.reload().await() }
+        val user = Firebase.auth.currentUser ?: initialUser
+        if (user.isEmailVerified) {
+            runCatching { user.getIdToken(true).await() }
+            return Result.success(true)
+        }
+        val current = _verificationState.value
+        if (current.isSending) return Result.success(false)
+        if (current.targetUid == user.uid && (current.sentSuccess || current.errorMessage != null)) {
+            return Result.success(false)
+        }
+        return sendVerificationEmailInternal(user).map { false }
+    }
+
+    suspend fun discardUnverifiedAndSignOut() {
+        val user = Firebase.auth.currentUser
+        if (user != null && !user.isEmailVerified) {
+            runCatching { user.delete().await() }
+        }
+        clearVerificationState()
+        runCatching { Firebase.auth.signOut() }
+    }
+
     suspend fun refreshVerificationStatus(): Result<Boolean> {
         val user = Firebase.auth.currentUser
             ?: return Result.failure(IllegalStateException("No active session found. Please sign in again."))
         return try {
             user.reload().await()
-            Result.success(Firebase.auth.currentUser?.isEmailVerified == true)
+            val refreshed = Firebase.auth.currentUser
+            val verified = refreshed?.isEmailVerified == true
+            if (verified && refreshed != null) {
+                // Force-refresh ID token so Firestore Security Rules immediately see email_verified == true.
+                runCatching { refreshed.getIdToken(true).await() }
+            }
+            Result.success(verified)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -103,30 +161,63 @@ object EmailAuthManager {
     suspend fun resendVerificationEmail(): Result<Unit> {
         val user = Firebase.auth.currentUser
             ?: return Result.failure(IllegalStateException("No active session found. Please sign in again."))
-        val elapsed = System.currentTimeMillis() - lastVerificationSentAtMs
-        if (lastVerificationSentAtMs > 0L && elapsed < RESEND_COOLDOWN_MS) {
-            val waitSec = ((RESEND_COOLDOWN_MS - elapsed) / 1000L).coerceAtLeast(1L)
+        val waitSec = cooldownRemainingSec()
+        if (waitSec > 0) {
             return Result.failure(
                 IllegalStateException("Please wait ${waitSec}s before resending the verification email.")
             )
         }
+        return sendVerificationEmailInternal(user)
+    }
+
+    private suspend fun sendVerificationEmailInternal(user: FirebaseUser): Result<Unit> {
+        val email = user.email.orEmpty()
+        _verificationState.value = VerificationEmailState(
+            isSending = true,
+            targetUid = user.uid,
+            targetEmail = email,
+            lastSentAtMs = lastVerificationSentAtMs,
+            errorMessage = null,
+            sentSuccess = false
+        )
         return try {
-            Firebase.auth.useAppLanguage()
+            // Use explicit "en" so Firebase always resolves the built-in email verification template reliably.
+            Firebase.auth.setLanguageCode("en")
             user.sendEmailVerification().await()
-            lastVerificationSentAtMs = System.currentTimeMillis()
+            val now = System.currentTimeMillis()
+            lastVerificationSentAtMs = now
+            _verificationState.value = VerificationEmailState(
+                isSending = false,
+                targetUid = user.uid,
+                targetEmail = email,
+                lastSentAtMs = now,
+                errorMessage = null,
+                sentSuccess = true
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (BuildConfig.DEBUG) Log.w(TAG, "Resend verification failed (${e::class.java.simpleName}): ${e.message}")
-            Result.failure(Exception(mapAuthError(e)))
+            if (BuildConfig.DEBUG) Log.w(TAG, "Verification email failed (${e::class.java.simpleName}): ${e.message}")
+            // Reset cooldown on failure so the user can retry immediately once fixed.
+            lastVerificationSentAtMs = 0L
+            val mapped = mapAuthError(e)
+            _verificationState.value = VerificationEmailState(
+                isSending = false,
+                targetUid = user.uid,
+                targetEmail = email,
+                lastSentAtMs = 0L,
+                errorMessage = mapped,
+                sentSuccess = false
+            )
+            Result.failure(Exception(mapped))
         }
     }
 
     suspend fun sendPasswordReset(email: String): Result<Unit> {
-        val cleanEmail = email.trim()
+        val cleanEmail = email.trim().lowercase(Locale.US)
         return try {
-            Firebase.auth.useAppLanguage()
+            Firebase.auth.setLanguageCode("en")
             Firebase.auth.sendPasswordResetEmail(cleanEmail).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -142,7 +233,7 @@ object EmailAuthManager {
             return "Network error. Please check your internet connection and try again."
         }
         if (e is FirebaseTooManyRequestsException) {
-            return "Too many email requests. Wait a few minutes or sign in instantly with Google."
+            return "Too many email verification requests. Please wait a few minutes or use Continue with Google."
         }
         val code = (e as? FirebaseAuthException)?.errorCode.orEmpty()
         val msg = e.message.orEmpty().lowercase()
@@ -165,10 +256,14 @@ object EmailAuthManager {
                 "This account has been disabled. Contact MADAD support."
             code == "ERROR_OPERATION_NOT_ALLOWED" ->
                 "Email/Password login is disabled in Firebase Console. Use Continue with Google."
+            code == "ERROR_CAPTCHA_CHECK_FAILED" || msg.contains("recaptcha") ->
+                "Security verification failed. Check your internet connection or try again in a moment."
             code == "ERROR_TOO_MANY_REQUESTS" || msg.contains("too many") ->
                 "Too many attempts. Please wait a few minutes or use Continue with Google."
             msg.contains("network") || msg.contains("timeout") ->
                 "Network error. Please check your internet connection and try again."
+            code.isNotBlank() ->
+                "Authentication error ($code). Please try again or use Continue with Google."
             else ->
                 "Authentication failed. Please try again or use Continue with Google."
         }

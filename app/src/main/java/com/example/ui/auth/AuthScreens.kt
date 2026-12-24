@@ -70,6 +70,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -79,6 +80,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -98,6 +102,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -582,17 +587,19 @@ fun WelcomeScreen(
 
                 val context = LocalContext.current
                 val slideBitmaps by produceState<Map<Int, ImageBitmap>>(initialValue = emptyMap(), context) {
-                    value = withContext(Dispatchers.IO) {
-                        val opts = BitmapFactory.Options().apply {
-                            inSampleSize = 2
-                            inPreferredConfig = Bitmap.Config.RGB_565
+                    val opts = BitmapFactory.Options().apply {
+                        inSampleSize = 2
+                        inPreferredConfig = Bitmap.Config.RGB_565
+                    }
+                    val loaded = mutableMapOf<Int, ImageBitmap>()
+                    slides.forEach { slide ->
+                        val bmp = withContext(Dispatchers.IO) {
+                            BitmapFactory.decodeResource(context.resources, slide.drawableRes, opts)
+                                ?.asImageBitmap()
                         }
-                        buildMap {
-                            slides.forEach { slide ->
-                                BitmapFactory.decodeResource(context.resources, slide.drawableRes, opts)
-                                    ?.asImageBitmap()
-                                    ?.let { put(slide.drawableRes, it) }
-                            }
+                        if (bmp != null) {
+                            loaded[slide.drawableRes] = bmp
+                            value = loaded.toMap()
                         }
                     }
                 }
@@ -745,12 +752,15 @@ fun LoginScreen(
     onContinueWithPhone: () -> Unit,
     onProviderCnicLogin: () -> Unit,
     onClearMessages: () -> Unit,
-    isProviderFlow: Boolean = false
+    isProviderFlow: Boolean = false,
+    initialSignUpMode: Boolean = false
 ) {
     BackHandler { onBack() }
 
     val roleAccent = if (isProviderFlow) BrandSecondary else BrandPrimary
-    var isSignUpMode by rememberSaveable(isProviderFlow) { mutableStateOf(false) }
+    var isSignUpMode by rememberSaveable(isProviderFlow, initialSignUpMode) {
+        mutableStateOf(initialSignUpMode)
+    }
     var fullName by rememberSaveable { mutableStateOf("") }
     var phoneInput by rememberSaveable { mutableStateOf(initialPhone) }
     var emailInput by rememberSaveable { mutableStateOf(initialEmail) }
@@ -1111,7 +1121,11 @@ fun LoginScreen(
                                 },
                                 singleLine = true,
                                 shape = RoundedCornerShape(28.dp),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Email,
+                                    capitalization = KeyboardCapitalization.None,
+                                    autoCorrectEnabled = false
+                                ),
                                 leadingIcon = {
                                     Icon(
                                         imageVector = Icons.Outlined.Email,
@@ -1371,6 +1385,16 @@ fun LoginScreen(
     }
 }
 
+private fun computeResendCooldownSec(
+    lastSentAtMs: Long,
+    nowMs: Long = System.currentTimeMillis()
+): Int {
+    if (lastSentAtMs <= 0L) return 0
+    val elapsed = nowMs - lastSentAtMs
+    if (elapsed >= 60_000L) return 0
+    return (((60_000L - elapsed) + 999L) / 1000L).toInt().coerceAtLeast(1)
+}
+
 @Composable
 fun VerifyEmailScreen(
     lang: AppLanguage,
@@ -1383,14 +1407,43 @@ fun VerifyEmailScreen(
     onCheckVerified: () -> Unit,
     onResendVerification: () -> Unit,
     onContinueWithGoogle: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    isSendingVerification: Boolean = false,
+    lastSentAtMs: Long = 0L,
+    onEnsureVerificationSent: () -> Unit = {},
+    onCheckVerifiedSilently: () -> Unit = {},
+    onEditMistypedEmail: () -> Unit = {},
+    onVerifyWithPhone: () -> Unit = {}
 ) {
-    var resendSecondsLeft by rememberSaveable(userEmail) { mutableIntStateOf(60) }
+    var resendSecondsLeft by remember(lastSentAtMs) {
+        mutableIntStateOf(computeResendCooldownSec(lastSentAtMs))
+    }
 
-    LaunchedEffect(resendSecondsLeft) {
-        if (resendSecondsLeft > 0) {
-            delay(1000)
-            resendSecondsLeft -= 1
+    LaunchedEffect(userEmail) {
+        if (userEmail.isNotBlank()) {
+            onEnsureVerificationSent()
+        }
+    }
+
+    LaunchedEffect(lastSentAtMs) {
+        while (true) {
+            val remaining = computeResendCooldownSec(lastSentAtMs)
+            resendSecondsLeft = remaining
+            if (remaining <= 0) break
+            delay(1000L)
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                onCheckVerifiedSilently()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
@@ -1468,7 +1521,18 @@ fun VerifyEmailScreen(
                                     color = BrandPrimary,
                                     textAlign = TextAlign.Center
                                 )
-                                Spacer(modifier = Modifier.height(8.dp))
+                                TextButton(
+                                    onClick = onEditMistypedEmail,
+                                    enabled = !isLoading || isSendingVerification,
+                                    modifier = Modifier.testTag("verify_edit_email_button")
+                                ) {
+                                    Text(
+                                        text = MadadStrings.editMistypedEmail.get(lang),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = BrandPrimary
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
                             }
 
                             Text(
@@ -1478,48 +1542,73 @@ fun VerifyEmailScreen(
                                 textAlign = TextAlign.Center
                             )
 
-                            if (statusMessage != null) {
+                            if (!statusMessage.isNullOrBlank()) {
                                 Spacer(modifier = Modifier.height(14.dp))
-                                Text(
-                                    text = statusMessage,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (isError) MaterialTheme.colorScheme.error else BrandSecondary,
-                                    textAlign = TextAlign.Center
-                                )
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isError) {
+                                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f)
+                                    } else {
+                                        BrandSecondary.copy(alpha = 0.12f)
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isError) {
+                                            MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
+                                        } else {
+                                            BrandSecondary.copy(alpha = 0.35f)
+                                        }
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = statusMessage,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                        color = if (isError) {
+                                            MaterialTheme.colorScheme.onErrorContainer
+                                        } else {
+                                            BrandSecondary
+                                        },
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                    )
+                                }
                             }
 
                             Spacer(modifier = Modifier.height(22.dp))
 
                             GradientPillButton(
                                 text = MadadStrings.iveVerifiedContinue.get(lang),
-                                isLoading = isLoading,
+                                isLoading = isLoading && !isSendingVerification,
                                 onClick = onCheckVerified,
                                 modifier = Modifier.testTag("verify_email_continue_button")
                             )
 
                             Spacer(modifier = Modifier.height(12.dp))
 
+                            val canResend = !isLoading && !isSendingVerification && resendSecondsLeft == 0
                             OutlinedButton(
-                                onClick = {
-                                    resendSecondsLeft = 60
-                                    onResendVerification()
-                                },
-                                enabled = !isLoading && resendSecondsLeft == 0,
+                                onClick = onResendVerification,
+                                enabled = canResend,
                                 shape = RoundedCornerShape(28.dp),
-                                border = BorderStroke(1.dp, if (resendSecondsLeft == 0) BrandPrimary else MaterialTheme.colorScheme.outline),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (canResend) BrandPrimary else MaterialTheme.colorScheme.outline
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(52.dp)
                                     .testTag("resend_verification_button")
                             ) {
                                 Text(
-                                    text = if (resendSecondsLeft > 0) {
-                                        "${MadadStrings.resendEmailInPrefix.get(lang)}${resendSecondsLeft}s"
-                                    } else {
-                                        MadadStrings.resendVerification.get(lang)
+                                    text = when {
+                                        isSendingVerification -> MadadStrings.sendingVerificationLink.get(lang)
+                                        resendSecondsLeft > 0 ->
+                                            "${MadadStrings.resendEmailInPrefix.get(lang)}${resendSecondsLeft}s"
+                                        else -> MadadStrings.resendVerification.get(lang)
                                     },
                                     style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                                    color = if (resendSecondsLeft == 0) BrandPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (canResend) BrandPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
 
@@ -1527,16 +1616,42 @@ fun VerifyEmailScreen(
 
                             GoogleOutlinePillButton(
                                 text = MadadStrings.continueWithGoogleInstant.get(lang),
-                                isLoading = isLoading,
+                                isLoading = isLoading && !isSendingVerification,
                                 onClick = onContinueWithGoogle,
                                 modifier = Modifier.testTag("verify_email_google_button")
                             )
 
-                            Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            OutlinedButton(
+                                onClick = onVerifyWithPhone,
+                                enabled = !isLoading || isSendingVerification,
+                                shape = RoundedCornerShape(28.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("verify_email_phone_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Phone,
+                                    contentDescription = null,
+                                    tint = BrandPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = MadadStrings.verifyWithPhoneInstead.get(lang),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
 
                             TextButton(
                                 onClick = onSignOut,
-                                enabled = !isLoading,
+                                enabled = !isLoading || isSendingVerification,
                                 modifier = Modifier.testTag("verify_email_sign_out_button")
                             ) {
                                 Text(
@@ -1873,15 +1988,20 @@ fun PhoneAuthScreen(
                             }
 
                             if (showContinueLaterFallback && onContinueLater != null) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                TextButton(
+                                Spacer(modifier = Modifier.height(12.dp))
+                                OutlinedButton(
                                     onClick = onContinueLater,
-                                    modifier = Modifier.testTag("phone_auth_continue_later_button")
+                                    shape = RoundedCornerShape(28.dp),
+                                    border = BorderStroke(1.2.dp, BrandPrimary),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp)
+                                        .testTag("phone_auth_continue_later_button")
                                 ) {
                                     Text(
                                         text = MadadStrings.continueWithoutSmsFallback.get(lang),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                         color = BrandPrimary,
-                                        fontWeight = FontWeight.SemiBold,
                                         textAlign = TextAlign.Center
                                     )
                                 }

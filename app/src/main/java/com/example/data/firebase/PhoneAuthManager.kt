@@ -215,8 +215,10 @@ object PhoneAuthManager {
                 "Firebase rejected this APK for SMS OTP (missing SHA-1/SHA-256 fingerprint or Play Integrity check). Add both SHA-1 & SHA-256 in Firebase Console."
             code == "ERROR_QUOTA_EXCEEDED" || raw.contains("quota") ->
                 "Daily SMS OTP quota exceeded in Firebase. Try again later or sign in with Google."
-            code == "ERROR_INVALID_PHONE_NUMBER" ->
+            code == "ERROR_MISSING_PHONE_NUMBER" || code == "ERROR_INVALID_PHONE_NUMBER" ->
                 "Invalid Pakistani mobile number. Use 03001234567 or +923001234567."
+            code == "ERROR_CAPTCHA_CHECK_FAILED" ->
+                "reCAPTCHA / Play Integrity check failed for SMS OTP. Add SHA-1 & SHA-256 in Firebase Console."
             code == "ERROR_SESSION_EXPIRED" || raw.contains("expired") ->
                 "OTP expired. Tap Resend OTP to receive a new code."
             code == "ERROR_TOO_MANY_REQUESTS" || raw.contains("blocked all requests") ->

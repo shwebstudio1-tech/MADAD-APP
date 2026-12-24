@@ -265,10 +265,22 @@ fun MadadAppRoot(
                 activeUser?.phoneNumber.isNullOrBlank() == true &&
                 prefs.googleOtpSkippedForUid != activeUser?.uid
 
+            var pendingAuthReturnStep by rememberSaveable { mutableStateOf<AuthStep?>(null) }
+            var pendingInitialSignUpMode by rememberSaveable { mutableStateOf(false) }
+            var pendingDraftEmail by rememberSaveable { mutableStateOf("") }
+
             if (activeUser == null) {
                 AuthFlowHost(
                     prefs = prefs,
                     darkMode = effectiveDarkTheme,
+                    initialAuthStep = pendingAuthReturnStep,
+                    initialSignUpMode = pendingInitialSignUpMode,
+                    overrideInitialEmail = pendingDraftEmail,
+                    onConsumeReturnOverrides = {
+                        pendingAuthReturnStep = null
+                        pendingInitialSignUpMode = false
+                        pendingDraftEmail = ""
+                    },
                     onToggleLanguage = { toggleLanguage() },
                     onSelectIntendedRole = { role ->
                         scope.launch {
@@ -287,21 +299,48 @@ fun MadadAppRoot(
                     }
                 )
             } else if (!isVerifiedUser) {
-                var verifyLoading by remember { mutableStateOf(false) }
-                var verifyMessage by remember { mutableStateOf<String?>(null) }
-                var verifyIsError by remember { mutableStateOf(false) }
+                var verifyLoading by remember(activeUser.uid) { mutableStateOf(false) }
+                var actionMessage by remember(activeUser.uid) { mutableStateOf<String?>(null) }
+                var actionIsError by remember(activeUser.uid) { mutableStateOf(false) }
+                val verificationState by EmailAuthManager.verificationState.collectAsStateWithLifecycle()
+
+                val effectiveStatusMessage: String?
+                val effectiveIsError: Boolean
+                when {
+                    verificationState.isSending -> {
+                        effectiveStatusMessage = MadadStrings.sendingVerificationLink.get(prefs.language)
+                        effectiveIsError = false
+                    }
+                    !actionMessage.isNullOrBlank() -> {
+                        effectiveStatusMessage = actionMessage
+                        effectiveIsError = actionIsError
+                    }
+                    !verificationState.errorMessage.isNullOrBlank() -> {
+                        effectiveStatusMessage = verificationState.errorMessage
+                        effectiveIsError = true
+                    }
+                    verificationState.sentSuccess -> {
+                        effectiveStatusMessage =
+                            MadadStrings.verificationSentToPrefix.get(prefs.language) + activeUser.email.orEmpty()
+                        effectiveIsError = false
+                    }
+                    else -> {
+                        effectiveStatusMessage = null
+                        effectiveIsError = false
+                    }
+                }
 
                 VerifyEmailScreen(
                     lang = prefs.language,
                     darkMode = effectiveDarkTheme,
                     userEmail = activeUser.email.orEmpty(),
-                    isLoading = verifyLoading,
-                    statusMessage = verifyMessage,
-                    isError = verifyIsError,
+                    isLoading = verifyLoading || verificationState.isSending,
+                    statusMessage = effectiveStatusMessage,
+                    isError = effectiveIsError,
                     onToggleLanguage = { toggleLanguage() },
                     onCheckVerified = {
                         verifyLoading = true
-                        verifyMessage = null
+                        actionMessage = null
                         scope.launch {
                             val result = EmailAuthManager.refreshVerificationStatus()
                             verifyLoading = false
@@ -309,33 +348,33 @@ fun MadadAppRoot(
                                 if (verified) {
                                     verificationTick++
                                 } else {
-                                    verifyIsError = true
-                                    verifyMessage = MadadStrings.emailNotVerifiedYet.get(prefs.language)
+                                    actionIsError = true
+                                    actionMessage = MadadStrings.emailNotVerifiedYet.get(prefs.language)
                                 }
                             }.onFailure { err ->
-                                verifyIsError = true
-                                verifyMessage = err.message
+                                actionIsError = true
+                                actionMessage = err.message
                             }
                         }
                     },
                     onResendVerification = {
                         verifyLoading = true
-                        verifyMessage = null
+                        actionMessage = null
                         scope.launch {
                             val result = EmailAuthManager.resendVerificationEmail()
                             verifyLoading = false
                             result.onSuccess {
-                                verifyIsError = false
-                                verifyMessage = MadadStrings.verificationResentNote.get(prefs.language)
+                                actionIsError = false
+                                actionMessage = MadadStrings.verificationResentNote.get(prefs.language)
                             }.onFailure { err ->
-                                verifyIsError = true
-                                verifyMessage = err.message
+                                actionIsError = true
+                                actionMessage = err.message
                             }
                         }
                     },
                     onContinueWithGoogle = {
                         verifyLoading = true
-                        verifyMessage = null
+                        actionMessage = null
                         GoogleAuthManager.onGoogleSignInClicked(
                             context = context,
                             credentialManager = credentialManager,
@@ -345,15 +384,74 @@ fun MadadAppRoot(
                             },
                             onAuthError = { msg ->
                                 verifyLoading = false
-                                verifyIsError = true
-                                verifyMessage = msg
+                                actionIsError = true
+                                actionMessage = msg
                             },
                             scope = scope,
                             onAuthCancelled = { verifyLoading = false }
                         )
                     },
                     onSignOut = {
-                        GoogleAuthManager.signOut(credentialManager, scope)
+                        val unverifiedEmail = activeUser.email.orEmpty()
+                        verifyLoading = true
+                        scope.launch {
+                            if (prefs.rememberedEmail.equals(unverifiedEmail, ignoreCase = true)) {
+                                prefsStore.setRememberedLogin(prefs.rememberMe, "")
+                            }
+                            EmailAuthManager.clearVerificationState()
+                            pendingAuthReturnStep = AuthStep.LOGIN
+                            pendingInitialSignUpMode = false
+                            pendingDraftEmail = ""
+                            GoogleAuthManager.signOut(credentialManager, scope) {
+                                verifyLoading = false
+                            }
+                        }
+                    },
+                    isSendingVerification = verificationState.isSending,
+                    lastSentAtMs = verificationState.lastSentAtMs,
+                    onEnsureVerificationSent = {
+                        scope.launch {
+                            val res = EmailAuthManager.ensureVerificationEmailSent()
+                            if (res.getOrNull() == true) {
+                                verificationTick++
+                            }
+                        }
+                    },
+                    onCheckVerifiedSilently = {
+                        scope.launch {
+                            val result = EmailAuthManager.refreshVerificationStatus()
+                            if (result.getOrNull() == true) {
+                                verificationTick++
+                            }
+                        }
+                    },
+                    onEditMistypedEmail = {
+                        val mistyped = activeUser.email.orEmpty()
+                        verifyLoading = true
+                        scope.launch {
+                            if (prefs.rememberedEmail.equals(mistyped, ignoreCase = true)) {
+                                prefsStore.setRememberedLogin(prefs.rememberMe, "")
+                            }
+                            pendingAuthReturnStep = AuthStep.LOGIN
+                            pendingInitialSignUpMode = true
+                            pendingDraftEmail = mistyped
+                            EmailAuthManager.discardUnverifiedAndSignOut()
+                            verifyLoading = false
+                        }
+                    },
+                    onVerifyWithPhone = {
+                        val mistyped = activeUser.email.orEmpty()
+                        verifyLoading = true
+                        scope.launch {
+                            if (prefs.rememberedEmail.equals(mistyped, ignoreCase = true)) {
+                                prefsStore.setRememberedLogin(prefs.rememberMe, "")
+                            }
+                            pendingAuthReturnStep = AuthStep.PHONE
+                            pendingInitialSignUpMode = false
+                            pendingDraftEmail = ""
+                            EmailAuthManager.discardUnverifiedAndSignOut()
+                            verifyLoading = false
+                        }
                     }
                 )
             } else if (needsGooglePhoneOtp) {
@@ -679,6 +777,10 @@ private fun ProviderAuthVerificationGate(
 private fun AuthFlowHost(
     prefs: AppPreferences,
     darkMode: Boolean,
+    initialAuthStep: AuthStep? = null,
+    initialSignUpMode: Boolean = false,
+    overrideInitialEmail: String = "",
+    onConsumeReturnOverrides: () -> Unit = {},
     onToggleLanguage: () -> Unit,
     onSelectIntendedRole: (String) -> Unit,
     onSavePendingPhone: (String) -> Unit,
@@ -688,7 +790,9 @@ private fun AuthFlowHost(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    var authStep by rememberSaveable { mutableStateOf(AuthStep.WELCOME) }
+    var authStep by rememberSaveable { mutableStateOf(initialAuthStep ?: AuthStep.WELCOME) }
+    var loginSignUpDefault by rememberSaveable { mutableStateOf(initialSignUpMode) }
+    var draftEmailOverride by rememberSaveable { mutableStateOf(overrideInitialEmail) }
     var selectedRole by rememberSaveable {
         mutableStateOf(prefs.pendingIntendedRole.ifBlank { UserRole.CUSTOMER.value })
     }
@@ -699,6 +803,15 @@ private fun AuthFlowHost(
     var verificationId by rememberSaveable { mutableStateOf<String?>(null) }
     var resendToken by remember { mutableStateOf<PhoneAuthProvider.ForceResendingToken?>(null) }
     var verifiedAwaitingCloudMeta by remember { mutableStateOf<ProviderCredentialMetadata?>(null) }
+
+    LaunchedEffect(initialAuthStep, initialSignUpMode, overrideInitialEmail) {
+        if (initialAuthStep != null) {
+            authStep = initialAuthStep
+            loginSignUpDefault = initialSignUpMode
+            draftEmailOverride = overrideInitialEmail
+            onConsumeReturnOverrides()
+        }
+    }
 
     LaunchedEffect(Unit) {
         delay(450)
@@ -784,13 +897,18 @@ private fun AuthFlowHost(
                 isLoading = isLoading,
                 authError = authError,
                 infoMessage = infoMessage,
-                initialEmail = if (prefs.rememberMe) prefs.rememberedEmail else "",
+                initialEmail = draftEmailOverride.ifBlank {
+                    if (prefs.rememberMe) prefs.rememberedEmail else ""
+                },
                 initialRememberMe = prefs.rememberMe,
                 initialPhone = prefs.pendingPhoneE164,
                 isProviderFlow = selectedRole == UserRole.PROVIDER.value,
+                initialSignUpMode = loginSignUpDefault,
                 onBack = {
                     authError = null
                     infoMessage = null
+                    loginSignUpDefault = false
+                    draftEmailOverride = ""
                     authStep = AuthStep.ROLE_SELECT
                 },
                 onToggleLanguage = onToggleLanguage,
@@ -798,29 +916,27 @@ private fun AuthFlowHost(
                     authError = null
                     infoMessage = null
                     isLoading = true
-                    onSaveRememberedLogin(rememberMe, email)
                     scope.launch {
                         val res = EmailAuthManager.signInWithEmail(email, password)
                         isLoading = false
-                        res.onFailure { authError = it.message }
+                        res.onSuccess {
+                            if (Firebase.auth.currentUser?.isEmailVerified == true) {
+                                onSaveRememberedLogin(rememberMe, email)
+                            }
+                        }.onFailure { authError = it.message }
                     }
                 },
-                onEmailSignUp = { fullName, normalizedPhone, email, password, rememberMe ->
+                onEmailSignUp = { fullName, normalizedPhone, email, password, _ ->
                     authError = null
                     infoMessage = null
                     isLoading = true
-                    onSaveRememberedLogin(rememberMe, email)
                     if (normalizedPhone.isNotBlank()) {
                         onSavePendingPhone(normalizedPhone)
                     }
                     scope.launch {
                         val res = EmailAuthManager.signUpWithEmail(fullName, email, password)
                         isLoading = false
-                        res.onSuccess { sent ->
-                            if (!sent) {
-                                authError = MadadStrings.verificationInitialFailedNote.get(prefs.language)
-                            }
-                        }.onFailure { authError = it.message }
+                        res.onFailure { authError = it.message }
                     }
                 },
                 onForgotPassword = { email ->
