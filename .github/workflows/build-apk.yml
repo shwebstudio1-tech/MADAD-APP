@@ -1,4 +1,4 @@
-name: Build Trust Service Release AAB
+name: Build Trust Service APK & Release AAB
 
 on:
   push:
@@ -91,6 +91,92 @@ jobs:
       - name: Run Android unit tests
         run: ./gradlew :app:testDebugUnitTest --stacktrace
 
+  build-debug-apk:
+    name: Build Installable Debug APK
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Configure Android SDK licenses
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+          mkdir -p "${SDK_ROOT}/licenses"
+          grep -q "24333f8a63b6825ea9c5514f83c2829b004d1fee" "${SDK_ROOT}/licenses/android-sdk-license" 2>/dev/null || \
+            echo -e "\n24333f8a63b6825ea9c5514f83c2829b004d1fee" >> "${SDK_ROOT}/licenses/android-sdk-license"
+          grep -q "8933bad161af4178b1185d1a37fbf41ea5269c55" "${SDK_ROOT}/licenses/android-sdk-license" 2>/dev/null || \
+            echo -e "\n8933bad161af4178b1185d1a37fbf41ea5269c55" >> "${SDK_ROOT}/licenses/android-sdk-license"
+          grep -q "d56f5187479451eabf01fb78af6dfcb131a6481e" "${SDK_ROOT}/licenses/android-sdk-license" 2>/dev/null || \
+            echo -e "\nd56f5187479451eabf01fb78af6dfcb131a6481e" >> "${SDK_ROOT}/licenses/android-sdk-license"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Restore google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -s app/google-services.json ] && grep -q '"pk\.trustservice\.app"' app/google-services.json; then
+            echo "Found valid app/google-services.json with pk.trustservice.app in repository."
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            TMP_GS="$(mktemp)"
+            TRIMMED="$(printf '%s' "$GOOGLE_SERVICES_JSON" | sed 's/^[[:space:]]*//')"
+            if printf '%s' "$TRIMMED" | grep -q '^{'; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > "$TMP_GS"
+            else
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n ' | base64 -d > "$TMP_GS"
+            fi
+            if python3 -m json.tool "$TMP_GS" > /dev/null && grep -q '"pk\.trustservice\.app"' "$TMP_GS"; then
+              mv "$TMP_GS" app/google-services.json
+              echo "Restored valid app/google-services.json with pk.trustservice.app from secret."
+            else
+              rm -f "$TMP_GS"
+              echo "::error::GOOGLE_SERVICES_JSON secret is outdated or missing package pk.trustservice.app. Update it using app/google-services.json from AI Studio."
+              exit 1
+            fi
+          else
+            echo "::error::Missing valid app/google-services.json with pk.trustservice.app."
+            exit 1
+          fi
+
+      - name: Restore debug keystore
+        run: |
+          if [ ! -s debug.keystore ] && [ -s debug.keystore.base64 ]; then
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+            echo "Restored debug.keystore from debug.keystore.base64."
+          fi
+
+      - name: Build Debug APK
+        run: |
+          ./gradlew :app:assembleDebug --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk TrustService-debug.apk
+          sha256sum TrustService-debug.apk > TrustService-debug.apk.sha256
+          ls -lh TrustService-debug.apk TrustService-debug.apk.sha256
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TrustService-Debug-APK
+          path: |
+            TrustService-debug.apk
+            TrustService-debug.apk.sha256
+          if-no-files-found: error
+          retention-days: 30
+
   build-release-aab:
     name: Build Signed Release AAB
     needs: test
@@ -155,7 +241,8 @@ jobs:
             exit 1
           fi
 
-      - name: Decode upload keystore
+      - name: Check release signing secrets
+        id: check_signing
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -163,14 +250,26 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
           if [ -z "$UPLOAD_KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
-            echo "::error::Missing release signing secrets. Configure UPLOAD_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD, and KEY_ALIAS in GitHub Repository Secrets before building a Play Store release AAB."
-            exit 1
+            echo "::warning::Skipping Play Store Release AAB: release signing secrets (UPLOAD_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD, KEY_ALIAS) are not configured yet. Download TrustService-Debug-APK from the Build Installable Debug APK job."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Decode upload keystore
+        if: steps.check_signing.outputs.ready == 'true'
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
           printf '%s' "$UPLOAD_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > upload-keystore.jks
           keytool -list -keystore upload-keystore.jks -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" | grep -E "SHA1|SHA256" || true
 
       - name: Build and sign Release AAB
+        if: steps.check_signing.outputs.ready == 'true'
         env:
+          KEYSTORE_PATH: ${{ github.workspace }}/upload-keystore.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -190,6 +289,7 @@ jobs:
           ls -lh TrustService-release.aab TrustService-release.aab.sha256
 
       - name: Upload signed AAB artifact
+        if: steps.check_signing.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: TrustService-Release-AAB
