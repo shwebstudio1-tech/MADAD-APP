@@ -61,19 +61,31 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -s app/google-services.json ]; then
-            echo "Found app/google-services.json in repository."
+          HAS_REPO_PKG=0
+          if [ -s app/google-services.json ] && grep -q '"pk\.trustservice\.app"' app/google-services.json; then
+            HAS_REPO_PKG=1
+            echo "Found valid app/google-services.json with pk.trustservice.app in repository."
           elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            TMP_GS="$(mktemp)"
             TRIMMED="$(printf '%s' "$GOOGLE_SERVICES_JSON" | sed 's/^[[:space:]]*//')"
             if printf '%s' "$TRIMMED" | grep -q '^{'; then
-              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              printf '%s' "$GOOGLE_SERVICES_JSON" > "$TMP_GS"
             else
-              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n ' | base64 -d > app/google-services.json
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n ' | base64 -d > "$TMP_GS"
             fi
-            python3 -m json.tool app/google-services.json > /dev/null
-            echo "Restored app/google-services.json from secret."
-          else
-            echo "::warning::app/google-services.json and GOOGLE_SERVICES_JSON secret not found; continuing unit tests without it."
+            if python3 -m json.tool "$TMP_GS" > /dev/null && grep -q '"pk\.trustservice\.app"' "$TMP_GS"; then
+              mv "$TMP_GS" app/google-services.json
+              HAS_REPO_PKG=1
+              echo "Restored valid app/google-services.json with pk.trustservice.app from secret."
+            else
+              rm -f "$TMP_GS"
+              echo "::error::GOOGLE_SERVICES_JSON secret is outdated or missing package pk.trustservice.app. Update it using app/google-services.json from AI Studio."
+              exit 1
+            fi
+          fi
+          if [ "$HAS_REPO_PKG" -eq 0 ]; then
+            echo "::error::app/google-services.json is missing or does not contain pk.trustservice.app. Push the updated app/google-services.json from AI Studio or update GOOGLE_SERVICES_JSON secret."
+            exit 1
           fi
 
       - name: Run Android unit tests
@@ -120,19 +132,26 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -s app/google-services.json ]; then
-            echo "Found app/google-services.json in repository."
+          if [ -s app/google-services.json ] && grep -q '"pk\.trustservice\.app"' app/google-services.json; then
+            echo "Found valid app/google-services.json with pk.trustservice.app in repository."
           elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            TMP_GS="$(mktemp)"
             TRIMMED="$(printf '%s' "$GOOGLE_SERVICES_JSON" | sed 's/^[[:space:]]*//')"
             if printf '%s' "$TRIMMED" | grep -q '^{'; then
-              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              printf '%s' "$GOOGLE_SERVICES_JSON" > "$TMP_GS"
             else
-              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n ' | base64 -d > app/google-services.json
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n ' | base64 -d > "$TMP_GS"
             fi
-            python3 -m json.tool app/google-services.json > /dev/null
-            echo "Restored app/google-services.json from secret."
+            if python3 -m json.tool "$TMP_GS" > /dev/null && grep -q '"pk\.trustservice\.app"' "$TMP_GS"; then
+              mv "$TMP_GS" app/google-services.json
+              echo "Restored valid app/google-services.json with pk.trustservice.app from secret."
+            else
+              rm -f "$TMP_GS"
+              echo "::error::GOOGLE_SERVICES_JSON secret is outdated or missing package pk.trustservice.app. Update it using app/google-services.json from AI Studio."
+              exit 1
+            fi
           else
-            echo "::error::GOOGLE_SERVICES_JSON secret is missing. Add it in GitHub -> Settings -> Secrets and variables -> Actions."
+            echo "::error::Missing valid app/google-services.json with pk.trustservice.app. Push app/google-services.json from AI Studio or update GOOGLE_SERVICES_JSON secret in GitHub -> Settings -> Secrets and variables -> Actions."
             exit 1
           fi
 
