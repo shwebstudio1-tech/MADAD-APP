@@ -24,7 +24,7 @@
     },
     "Category": {
       "title": "Category",
-      "description": "Admin-managed local service category.",
+      "description": "Service category seeded by admin or added by verified service providers.",
       "type": "object",
       "properties": {
         "slug": { "type": "string" },

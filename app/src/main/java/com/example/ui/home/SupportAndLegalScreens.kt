@@ -68,6 +68,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -151,26 +152,20 @@ private val MARDAN_FAQS = listOf(
     SupportFaqItem(
         questionEn = "How are service prices and payments handled?",
         questionUr = "سروس کی قیمت اور ادائیگی کیسے ہوتی ہے؟",
-        answerEn = "Every booking shows the provider's estimated PKR rate before you confirm. You can pay Cash on Delivery (COD) after job completion or via JazzCash / EasyPaisa / Bank transfer by entering your TID and optional receipt photo.",
-        answerUr = "ہر بکنگ سے پہلے متوقع قیمت دکھائی جاتی ہے۔ آپ کام مکمل ہونے پر کیش آن ڈیلیوری (COD) یا جاز کیش / ایزی پیسہ / بینک ٹرانسفر کے ذریعے TID اور رسید درج کر کے ادائیگی کر سکتے ہیں۔"
+        answerEn = "Every booking shows the provider's estimated PKR rate or inspection quote before you confirm. Pay the provider directly via Cash on Visit after the job is completed.",
+        answerUr = "ہر بکنگ سے پہلے اندازاً ریٹ دکھایا جاتا ہے۔ کام مکمل ہونے پر کاریگر کو براہِ راست نقد ادائیگی کریں۔"
     ),
     SupportFaqItem(
-        questionEn = "How do providers get verified on MADAD?",
-        questionUr = "مدد پر ماہرین کی تصدیق کیسے ہوتی ہے؟",
-        answerEn = "Providers upload their CNIC photo, live selfie, and optional trade certificate in KYC Verification. Our admin team reviews submissions within 24 hours before issuing the Verified badge.",
-        answerUr = "ماہرین اپنا شناختی کارڈ، سیلفی اور ہنر کا سرٹیفکیٹ اپ لوڈ کرتے ہیں۔ ہماری ایڈمن ٹیم 24 گھنٹے میں جائزہ لے کر تصدیق شدہ بیج دیتی ہے۔"
+        questionEn = "How do providers get verified on Trust Service?",
+        questionUr = "ٹرسٹ سروس پر ماہرین کی تصدیق کیسے ہوتی ہے؟",
+        answerEn = "Providers upload their CNIC photo, selfie, and optional trade certificate in KYC Verification. Our admin team reviews submissions manually before issuing the Verified badge.",
+        answerUr = "ماہرین اپنا شناختی کارڈ، سیلفی اور ہنر کا سرٹیفکیٹ اپ لوڈ کرتے ہیں۔ ہماری ایڈمن ٹیم دستی جائزے کے بعد تصدیق شدہ بیج دیتی ہے۔"
     ),
     SupportFaqItem(
-        questionEn = "What if a technician does not arrive or there is a dispute?",
-        questionUr = "اگر کاریگر وقت پر نہ آئے یا کوئی مسئلہ ہو تو کیا کریں؟",
-        answerEn = "You can message or call the provider from Booking Tracking, cancel before work starts, or mark an active booking as Disputed and submit a support ticket below with your Booking ID.",
-        answerUr = "آپ بکنگ ٹریکنگ سے میسج یا کال کر سکتے ہیں، کام شروع ہونے سے پہلے منسوخ کر سکتے ہیں، یا بکنگ آئی ڈی کے ساتھ نیچے شکایت درج کر سکتے ہیں۔"
-    ),
-    SupportFaqItem(
-        questionEn = "How long do provider wallet withdrawals take?",
-        questionUr = "ماہرین کے والٹ سے رقم نکلوانے میں کتنا وقت لگتا ہے؟",
-        answerEn = "Payout requests to JazzCash, EasyPaisa, or Pakistani Bank IBANs are reviewed and processed within 24 hours after manual verification.",
-        answerUr = "جاز کیش، ایزی پیسہ یا پاکستانی بینک IBAN پر رقم کی درخواستیں 24 گھنٹے میں تصدیق کے بعد ادا کی جاتی ہیں۔"
+        questionEn = "What if a technician does not respond or there is a dispute?",
+        questionUr = "اگر کاریگر جواب نہ دے یا کوئی مسئلہ ہو تو کیا کریں؟",
+        answerEn = "You can call or WhatsApp the provider, choose another provider from Booking Tracking, cancel before work starts, or open a support ticket below with your Booking ID.",
+        answerUr = "آپ کاریگر کو کال یا واٹس ایپ کر سکتے ہیں، بکنگ ٹریکنگ سے دوسرا کاریگر چن سکتے ہیں، کام سے پہلے منسوخ کر سکتے ہیں، یا نیچے شکایت درج کر سکتے ہیں۔"
     )
 )
 
@@ -197,10 +192,10 @@ private val QUICK_GUIDES = listOf(
         "اپنا شہر اور علاقہ منتخب کریں، کیٹیگری چنیں، تصدیق شدہ ماہر دیکھیں اور پسندیدہ وقت طے کریں۔"
     ),
     GuideStep(
-        "2. Confirm Payment Safely",
-        "2. محفوظ ادائیگی کریں",
-        "Choose Cash on Delivery (pay after work) or direct transfer (JazzCash / EasyPaisa / Bank) with your TID and optional receipt photo.",
-        "کام کے بعد کیش ادا کریں یا جاز کیش / ایزی پیسہ / بینک ٹرانسفر کر کے TID درج کریں۔"
+        "2. Pay Directly on Visit",
+        "2. کام کے بعد براہِ راست ادائیگی",
+        "Check the estimated PKR rate before booking and pay the technician directly in cash once the job is complete.",
+        "بکنگ سے پہلے اندازاً قیمت دیکھیں اور کام مکمل ہونے پر کاریگر کو براہِ راست ادائیگی کریں۔"
     ),
     GuideStep(
         "3. Track & Leave a Review",
@@ -256,7 +251,7 @@ fun HelpSupportScreen(
     fun openEmailSupport() {
         val emailIntent = Intent(Intent.ACTION_SENDTO).apply {
             data = Uri.parse("mailto:shwebstudio1@gmail.com")
-            putExtra(Intent.EXTRA_SUBJECT, "MADAD Pakistan Support")
+            putExtra(Intent.EXTRA_SUBJECT, "Trust Service Pakistan Support")
         }
         val ok = runCatching { context.startActivity(emailIntent) }.isSuccess
         if (!ok) {
@@ -860,8 +855,8 @@ private val PRIVACY_SECTIONS = listOf(
     LegalSection(
         titleEn = "Information We Collect",
         titleUr = "جو معلومات ہم جمع کرتے ہیں",
-        bodyEn = "MADAD collects only the profile details you provide (name, email, city/area, and optional phone number) to connect customers and local service providers across Pakistan. Photo Picker is used without scanning your gallery.",
-        bodyUr = "مدد صرف وہی پروفائل معلومات محفوظ کرتا ہے جو آپ فراہم کرتے ہیں (نام، ای میل، شہر/علاقہ اور اختیاری فون نمبر)۔ گیلری تک مکمل رسائی نہیں لی جاتی۔",
+        bodyEn = "Trust Service collects only the profile details you provide (name, email, city/area, and optional phone number) to connect customers and local service providers across Pakistan. Photo Picker is used without scanning your gallery.",
+        bodyUr = "ٹرسٹ سروس صرف وہی پروفائل معلومات محفوظ کرتا ہے جو آپ فراہم کرتے ہیں (نام، ای میل، شہر/علاقہ اور اختیاری فون نمبر)۔ گیلری تک مکمل رسائی نہیں لی جاتی۔",
         icon = Icons.Outlined.VerifiedUser,
         iconTint = BrandSecondary
     ),
@@ -873,10 +868,10 @@ private val PRIVACY_SECTIONS = listOf(
         icon = Icons.Outlined.Settings
     ),
     LegalSection(
-        titleEn = "Data Security",
-        titleUr = "ڈیٹا سیکیورٹی",
-        bodyEn = "We protect your account with authenticated Firebase Security Rules, encrypted cloud storage, and strict access limits so KYC photos are visible only to you and verified MADAD admins.",
-        bodyUr = "آپ کا اکاؤنٹ محفوظ فائر بیس رولز اور انکرپٹڈ اسٹوریج سے محفوظ ہے۔ KYC تصاویر صرف آپ اور تصدیق شدہ ایڈمن دیکھ سکتے ہیں۔",
+        titleEn = "Data Security & Payments",
+        titleUr = "ڈیٹا سیکیورٹی اور ادائیگیاں",
+        bodyEn = "Trust Service uses Firebase Authentication, Cloud Firestore, and FCM for accounts, bookings, and alerts. In-app JazzCash payments are processed directly through the official JazzCash Merchant Gateway via our secure backend (credentials are never stored inside the app). We store booking payment references, escrow amounts, and status records for payouts (10% platform commission). We do not store card numbers or bank IBANs.",
+        bodyUr = "ٹرسٹ سروس اکاؤنٹس، بکنگز اور الرٹس کے لیے فائر بیس استعمال کرتا ہے۔ ایپ کے اندر جاز کیش ادائیگیاں آفیشل جاز کیش مرچنٹ گیٹ وے کے ذریعے محفوظ بیک اینڈ سے پروسیس ہوتی ہیں۔ ہم صرف بکنگ ریفرنس، ایسکرو رقم اور پے آؤٹ ریکارڈ محفوظ کرتے ہیں۔ کارڈ نمبر یا IBAN جمع نہیں کیا جاتا۔",
         icon = Icons.Outlined.Lock
     ),
     LegalSection(
@@ -887,10 +882,10 @@ private val PRIVACY_SECTIONS = listOf(
         icon = Icons.Outlined.Share
     ),
     LegalSection(
-        titleEn = "Your Rights",
-        titleUr = "آپ کے حقوق",
-        bodyEn = "You can view, update, or permanently delete your MADAD account and all owned profile, media, and device logs anytime from Profile -> Account Security -> Delete Account.",
-        bodyUr = "آپ کسی بھی وقت پروفائل -> اکاؤنٹ سیکیورٹی سے اپنا اکاؤنٹ اور تمام ذاتی ریکارڈ مستقل طور پر حذف کر سکتے ہیں۔",
+        titleEn = "Your Rights & Account Deletion",
+        titleUr = "آپ کے حقوق اور اکاؤنٹ حذف کرنا",
+        bodyEn = "You can permanently delete your Trust Service account and profile data anytime from Profile -> Delete Account (recent sign-in required for security).",
+        bodyUr = "آپ کسی بھی وقت پروفائل سے اپنا اکاؤنٹ اور ذاتی ڈیٹا مستقل طور پر حذف کر سکتے ہیں۔",
         icon = Icons.Outlined.ManageAccounts
     )
 )
@@ -899,25 +894,25 @@ private val TERMS_SECTIONS = listOf(
     LegalSection(
         titleEn = "1. Acceptance of Terms",
         titleUr = "1. شرائط کی قبولیت",
-        bodyEn = "By using MADAD, you agree to these Terms and Conditions connecting customers across Pakistan with independent local service providers.",
-        bodyUr = "مدد استعمال کرنے کا مطلب ہے کہ آپ ان شرائط و ضوابط سے متفق ہیں جو پورے پاکستان کے صارفین اور ماہرین کو آپس میں جوڑتے ہیں۔"
+        bodyEn = "By using Trust Service, you agree to these Terms and Conditions connecting customers across Pakistan with independent local service providers.",
+        bodyUr = "ٹرسٹ سروس استعمال کرنے کا مطلب ہے کہ آپ ان شرائط و ضوابط سے متفق ہیں جو پورے پاکستان کے صارفین اور ماہرین کو آپس میں جوڑتے ہیں۔"
     ),
     LegalSection(
-        titleEn = "2. Use of Services",
-        titleUr = "2. سروسز کا استعمال",
-        bodyEn = "You may use MADAD for lawful home, repair, and personal service bookings. Providers set transparent PKR pricing and schedules before work begins.",
-        bodyUr = "آپ مدد کو قانونی گھریلو اور تکنیکی خدمات کے لیے استعمال کر سکتے ہیں۔ ماہرین کام سے پہلے شفاف قیمت طے کرتے ہیں۔"
+        titleEn = "2. JazzCash Escrow & Cash on Visit",
+        titleUr = "2. جاز کیش ایسکرو اور نقد ادائیگی",
+        bodyEn = "Buyers can pay via Cash on Visit or In-App JazzCash Merchant Escrow. Merchant payments remain safely held in escrow until the provider finishes the job and the buyer confirms completion. Upon release, 90% is credited to the provider's wallet (10% platform commission) and can be withdrawn via JazzCash or EasyPaisa (Min. PKR 500).",
+        bodyUr = "خریدار وزٹ پر نقد یا ایپ کے اندر جاز کیش مرچنٹ ایسکرو سے ادائیگی کر سکتے ہیں۔ رقم کام مکمل ہونے اور خریدار کی تصدیق تک محفوظ ہولڈ رہتی ہے۔ ریلیز کے بعد 90% پرووائیڈر کے والیٹ میں شامل ہو جاتی ہے (10% پلیٹ فارم کمیشن) جو کم از کم 500 روپے جاز کیش یا ایزی پیسہ پر نکالی جا سکتی ہے۔"
     ),
     LegalSection(
         titleEn = "3. User Responsibilities",
         titleUr = "3. صارف کی ذمہ داریاں",
-        bodyEn = "Keep your account secure, provide accurate city and address details and valid payment TIDs when transferring digitally, and submit truthful KYC documents if registering as a provider.",
-        bodyUr = "اپنے اکاؤنٹ کو محفوظ رکھیں، درست پتہ اور ادائیگی TID فراہم کریں اور پرووائیڈر بننے کے لیے درست شناختی دستاویزات جمع کرائیں۔"
+        bodyEn = "Keep your account secure, provide accurate city and address details, and submit truthful KYC documents if registering as a service provider.",
+        bodyUr = "اپنے اکاؤنٹ کو محفوظ رکھیں، درست شہر اور پتہ فراہم کریں اور پرووائیڈر بننے کے لیے درست شناختی دستاویزات جمع کرائیں۔"
     ),
     LegalSection(
         titleEn = "4. Changes & Support",
         titleUr = "4. تبدیلیاں اور رابطہ",
-        bodyEn = "We may update these terms as the Pakistan marketplace grows. For questions or disputes, open Help & Support or email shwebstudio1@gmail.com.",
+        bodyEn = "We may update these terms as the marketplace grows. For questions or disputes, open Help & Support or email shwebstudio1@gmail.com.",
         bodyUr = "ہم وقت کے ساتھ ان شرائط کو اپڈیٹ کر سکتے ہیں۔ کسی بھی سوال یا شکایت کے لیے ہیلپ اینڈ سپورٹ یا shwebstudio1@gmail.com پر رابطہ کریں۔"
     )
 )
@@ -1181,13 +1176,29 @@ fun PrivacyPolicyScreen(
                 }
             }
 
-            Box(
+            Column(
                 modifier = Modifier
                     .widthIn(max = 600.dp)
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                OutlinedButton(
+                    onClick = {
+                        MadadStrings.openExternalUrl(context, MadadStrings.PRIVACY_POLICY_URL)
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("privacy_open_online_btn")
+                ) {
+                    Text(
+                        text = if (lang == AppLanguage.UR) "آن لائن پرائیویسی پالیسی کھولیں" else "Open Online Privacy Policy",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
                 GradientPrimaryButton(
                     text = MadadStrings.iUnderstandBtn.get(lang),
                     leadingIcon = Icons.Outlined.VerifiedUser,

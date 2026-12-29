@@ -123,7 +123,7 @@ object EmailAuthManager {
         }
         val current = _verificationState.value
         if (current.isSending) return Result.success(false)
-        if (current.targetUid == user.uid && (current.sentSuccess || current.errorMessage != null)) {
+        if (current.targetUid == user.uid && current.sentSuccess) {
             return Result.success(false)
         }
         return sendVerificationEmailInternal(user).map { false }
@@ -253,9 +253,9 @@ object EmailAuthManager {
             code == "ERROR_WEAK_PASSWORD" ->
                 "Use at least 8 characters with letters and numbers."
             code == "ERROR_USER_DISABLED" ->
-                "This account has been disabled. Contact MADAD support."
+                "This account has been disabled. Contact Trust Service support."
             code == "ERROR_OPERATION_NOT_ALLOWED" ->
-                "Email/Password login is disabled in Firebase Console. Use Continue with Google."
+                "Email sign-in is temporarily unavailable. Please use Continue with Google."
             code == "ERROR_CAPTCHA_CHECK_FAILED" || msg.contains("recaptcha") ->
                 "Security verification failed. Check your internet connection or try again in a moment."
             code == "ERROR_TOO_MANY_REQUESTS" || msg.contains("too many") ->

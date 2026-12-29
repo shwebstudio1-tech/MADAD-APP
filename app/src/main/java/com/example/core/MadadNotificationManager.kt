@@ -1,6 +1,7 @@
 package com.example.core
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -31,14 +32,18 @@ object MadadNotificationManager {
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
             description = "Alerts for new bookings, acceptances, completions, KYC, and payouts."
+            enableVibration(true)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
 
         val chatChannel = NotificationChannel(
             CHANNEL_CHAT,
             "Messages & Coordination",
-            NotificationManager.IMPORTANCE_DEFAULT
+            NotificationManager.IMPORTANCE_HIGH
         ).apply {
             description = "Messages from customers or service providers across Pakistan."
+            enableVibration(true)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
 
         manager.createNotificationChannels(listOf(bookingsChannel, chatChannel))
@@ -84,15 +89,20 @@ object MadadNotificationManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val accentColor = ContextCompat.getColor(context, R.color.brand_primary)
         val notification = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher_round)
-            .setContentTitle(title.ifBlank { "MADAD" })
+            .setSmallIcon(R.drawable.ic_notification_bell)
+            .setColor(accentColor)
+            .setContentTitle(title.ifBlank { "Trust Service" })
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(
-                if (channelId == CHANNEL_BOOKINGS) NotificationCompat.PRIORITY_HIGH
-                else NotificationCompat.PRIORITY_DEFAULT
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(
+                if (channelId == CHANNEL_CHAT) NotificationCompat.CATEGORY_MESSAGE
+                else NotificationCompat.CATEGORY_STATUS
             )
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .build()
@@ -104,7 +114,8 @@ object MadadNotificationManager {
             return
         }
         runCatching {
-            NotificationManagerCompat.from(context).notify(reqCode, notification)
+            // Use notificationId as tag so OS-delivered FCM push and local listener deduplicate cleanly.
+            NotificationManagerCompat.from(context).notify(notificationId, reqCode, notification)
         }
     }
 }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.LocationOn
@@ -63,6 +65,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -107,12 +110,14 @@ data class CustomerBookingDraft(
     val serviceTitle: String,
     val serviceDescription: String,
     val basePricePkr: Long,
+    val priceRangeLabel: String = "",
     val selectedDateLabel: String,
     val selectedTimeLabel: String,
     val areaId: String,
     val areaLabel: String,
     val addressInstructions: String,
-    val issueDescription: String
+    val issueDescription: String,
+    val idempotencyKey: String = "bk_${System.currentTimeMillis()}_${provider.userId.ifBlank { provider.id }.take(8)}"
 )
 
 @Composable
@@ -126,7 +131,9 @@ fun BookingDetailsScreen(
     initialDraft: CustomerBookingDraft?,
     onBack: () -> Unit,
     onContinueToConfirm: (CustomerBookingDraft) -> Unit,
+    onOpenDirectChat: () -> Unit = {},
     reviews: List<Review> = emptyList(),
+    onRetryServices: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -134,16 +141,16 @@ fun BookingDetailsScreen(
     val services = (servicesState as? UiState.Success)?.data.orEmpty()
 
     val primaryCategory = categories.firstOrNull { it.id == provider.categoryIds.firstOrNull() }
-    val professionLabel = primaryCategory?.let { if (lang == AppLanguage.UR) it.nameUr else it.nameEn }
+    val professionLabel = primaryCategory?.localizedName(lang)
         ?: provider.categoryIds.firstOrNull()?.replace('_', ' ')?.replaceFirstChar { it.uppercase() }
         ?: MadadStrings.roleProviderLabel.get(lang)
     val categoryVisual = categoryVisualFor(primaryCategory?.iconKey ?: "build")
 
     val resolvedArea = areas.firstOrNull { it.id == selectedAreaId }
         ?: areas.firstOrNull { provider.coverageAreaIds.contains(it.id) }
-    val areaId = resolvedArea?.id ?: selectedAreaId.ifBlank { provider.coverageAreaIds.firstOrNull().orEmpty().ifBlank { "sheikh_maltoon" } }
+    val areaId = resolvedArea?.id ?: selectedAreaId.ifBlank { provider.coverageAreaIds.firstOrNull().orEmpty() }
     val areaLabel = resolvedArea?.let {
-        "${if (lang == AppLanguage.UR) it.nameUr else it.nameEn}, ${com.example.core.LocationHelper.cityDisplayName(it.city, lang)}"
+        "${it.localizedName(lang)}, ${com.example.core.LocationHelper.cityDisplayName(it.city, lang)}"
     } ?: MadadStrings.defaultCityMardan.get(lang)
 
     var selectedServiceId by rememberSaveable(provider.id) {
@@ -162,11 +169,24 @@ fun BookingDetailsScreen(
 
     val chosenService = services.firstOrNull { it.id == selectedServiceId } ?: services.firstOrNull()
     val serviceTitle = chosenService?.let {
-        if (lang == AppLanguage.UR && !it.titleUr.isNullOrBlank()) it.titleUr else it.title
+        if (lang.isRtl && !it.titleUr.isNullOrBlank()) it.titleUr else it.title
     } ?: MadadStrings.standardVisitTitle.get(lang)
     val serviceDesc = chosenService?.description?.takeIf { it.isNotBlank() }
         ?: provider.bio.ifBlank { MadadStrings.noServicesYetSubtitle.get(lang) }
-    val estimatedPricePkr = chosenService?.priceMinPkr?.takeIf { it > 0L } ?: 1500L
+    val estimatedPricePkr = chosenService?.priceMinPkr ?: (provider.minRatePkr ?: 0L).coerceAtLeast(0L)
+    val maxEstimatePkr = chosenService?.priceMaxPkr ?: (provider.maxRatePkr ?: estimatedPricePkr).coerceAtLeast(estimatedPricePkr)
+    val rateDisplayLabel = when {
+        chosenService != null && chosenService.priceType == "QUOTE_REQUIRED" ->
+            MadadStrings.quoteAfterInspectionLabel.get(lang)
+        estimatedPricePkr > 0L && maxEstimatePkr > estimatedPricePkr ->
+            "${MadadStrings.formatPkr(estimatedPricePkr, lang)} – ${MadadStrings.formatPkr(maxEstimatePkr, lang)}"
+        estimatedPricePkr > 0L ->
+            "${MadadStrings.startingFromPrefix.get(lang)} ${MadadStrings.formatPkr(estimatedPricePkr, lang)}"
+        else ->
+            MadadStrings.quoteAfterInspectionLabel.get(lang)
+    }
+    val publicPhone = provider.publicContactPhone()
+    val canProceedToBook = chosenService != null && servicesState is UiState.Success && areaId.isNotBlank()
 
     Scaffold(
         modifier = modifier
@@ -233,6 +253,10 @@ fun BookingDetailsScreen(
                         }
                         Button(
                             onClick = {
+                                if (!canProceedToBook) {
+                                    validationError = MadadStrings.noServicesYetSubtitle.get(lang)
+                                    return@Button
+                                }
                                 val trimmed = issueText.trim()
                                 if (trimmed.length < 3) {
                                     validationError = MadadStrings.issueRequiredError.get(lang)
@@ -241,22 +265,29 @@ fun BookingDetailsScreen(
                                 onContinueToConfirm(
                                     CustomerBookingDraft(
                                         provider = provider,
-                                        serviceId = chosenService?.id ?: "standard_visit",
+                                        serviceId = chosenService!!.id,
                                         serviceTitle = serviceTitle,
                                         serviceDescription = serviceDesc,
                                         basePricePkr = estimatedPricePkr,
-                                        selectedDateLabel = "",
-                                        selectedTimeLabel = "",
+                                        priceRangeLabel = rateDisplayLabel,
+                                        selectedDateLabel = initialDraft?.selectedDateLabel.orEmpty(),
+                                        selectedTimeLabel = initialDraft?.selectedTimeLabel.orEmpty(),
                                         areaId = areaId,
                                         areaLabel = areaLabel,
                                         addressInstructions = initialDraft?.addressInstructions.orEmpty(),
-                                        issueDescription = trimmed
+                                        issueDescription = trimmed,
+                                        idempotencyKey = initialDraft?.idempotencyKey
+                                            ?: "bk_${System.currentTimeMillis()}_${provider.userId.ifBlank { provider.id }.take(8)}"
                                     )
                                 )
                             },
+                            enabled = canProceedToBook,
                             shape = RoundedCornerShape(28.dp),
                             contentPadding = PaddingValues(0.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.Transparent,
+                                disabledContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp)
@@ -457,27 +488,99 @@ fun BookingDetailsScreen(
                     }
                 }
 
-                // 3 Trust Cards Row
-                item(key = "trust_row") {
+                // Trust Cards Row — Verified & Top Rated only shown when actually earned / admin-approved
+                val isProviderVerified = provider.verificationStatus == VerificationStatus.VERIFIED.value
+                val isProviderPending = provider.verificationStatus == VerificationStatus.PENDING.value
+                val isTopRated = provider.reviewCount > 0L && provider.ratingAvg >= 4.0
+                if (isProviderVerified || isTopRated || isProviderPending) {
+                    item(key = "trust_row") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (isProviderVerified) {
+                                TrustFeatureTile(
+                                    icon = Icons.Outlined.VerifiedUser,
+                                    label = MadadStrings.trustVerifiedLabel.get(lang),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else if (isProviderPending) {
+                                TrustFeatureTile(
+                                    icon = Icons.Outlined.AccessTime,
+                                    label = MadadStrings.statusPendingReview.get(lang),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            TrustFeatureTile(
+                                icon = Icons.Outlined.Bolt,
+                                label = MadadStrings.trustFastServiceLabel.get(lang),
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isTopRated) {
+                                TrustFeatureTile(
+                                    icon = Icons.Outlined.ThumbUp,
+                                    label = MadadStrings.trustTopRatedLabel.get(lang),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Direct Call & In-App Direct Msg contact buttons
+                item(key = "direct_contact_row") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        TrustFeatureTile(
-                            icon = Icons.Outlined.VerifiedUser,
-                            label = MadadStrings.trustVerifiedLabel.get(lang),
-                            modifier = Modifier.weight(1f)
-                        )
-                        TrustFeatureTile(
-                            icon = Icons.Outlined.Bolt,
-                            label = MadadStrings.trustFastServiceLabel.get(lang),
-                            modifier = Modifier.weight(1f)
-                        )
-                        TrustFeatureTile(
-                            icon = Icons.Outlined.ThumbUp,
-                            label = MadadStrings.trustTopRatedLabel.get(lang),
-                            modifier = Modifier.weight(1f)
-                        )
+                        if (!publicPhone.isNullOrBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    MadadStrings.launchSafeDialer(
+                                        context = context,
+                                        rawPhone = publicPhone,
+                                        unavailableMessage = MadadStrings.phoneUnavailableToast.get(lang)
+                                    )
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("booking_details_call_btn")
+                            ) {
+                                Text(
+                                    text = MadadStrings.callProviderCta.get(lang),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = onOpenDirectChat,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = BrandPrimary,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("booking_details_direct_msg_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ChatBubbleOutline,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = MadadStrings.directMsgCta.get(lang),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 
@@ -489,6 +592,50 @@ fun BookingDetailsScreen(
                             horizontalArrangement = Arrangement.Center
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(24.dp), color = BrandPrimary)
+                        }
+                    }
+                } else if (servicesState is UiState.Error) {
+                    item(key = "services_error") {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = servicesState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = onRetryServices,
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text(MadadStrings.retryBtn.get(lang))
+                                }
+                            }
+                        }
+                    }
+                } else if (services.isEmpty()) {
+                    item(key = "services_empty") {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = MadadStrings.noServicesYetSubtitle.get(lang),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(14.dp)
+                            )
                         }
                     }
                 } else if (services.isNotEmpty()) {
@@ -561,8 +708,13 @@ fun BookingDetailsScreen(
                             )
                             DetailMetaRow(
                                 icon = Icons.Outlined.LocalOffer,
-                                text = "${MadadStrings.formatPkr(estimatedPricePkr, lang)} ${MadadStrings.perVisitSuffix.get(lang)}",
+                                text = "${MadadStrings.estimatedRateLabel.get(lang)}: $rateDisplayLabel",
                                 highlight = true
+                            )
+                            Text(
+                                text = MadadStrings.payDirectlyOnVisitNote.get(lang),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -590,18 +742,22 @@ fun BookingDetailsScreen(
                             quickSuggestions.forEach { suggestion ->
                                 Surface(
                                     onClick = {
-                                        issueText = suggestion
+                                        val cur = issueText.trim()
+                                        issueText = if (cur.isEmpty()) suggestion
+                                        else if (cur.contains(suggestion, ignoreCase = true)) cur
+                                        else "$cur, $suggestion".take(300)
                                         validationError = null
                                     },
                                     shape = RoundedCornerShape(16.dp),
                                     color = BrandPrimary.copy(alpha = 0.08f),
-                                    border = BorderStroke(1.dp, BrandPrimary.copy(alpha = 0.25f))
+                                    border = BorderStroke(1.dp, BrandPrimary.copy(alpha = 0.25f)),
+                                    modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
                                     Text(
                                         text = suggestion,
                                         style = MaterialTheme.typography.labelMedium,
                                         color = BrandPrimary,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                     )
                                 }
                             }

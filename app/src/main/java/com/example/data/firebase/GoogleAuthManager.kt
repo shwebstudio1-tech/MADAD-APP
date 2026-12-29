@@ -161,10 +161,8 @@ object GoogleAuthManager {
                 val friendly = when {
                     raw.contains("network") || raw.contains("unavailable") || raw.contains("timeout") ->
                         "Network error. Please check your internet connection and try again."
-                    raw.contains("developer") || raw.contains("sha") || raw.contains("10:") || raw.contains("reauth") ->
-                        "Google Sign-In blocked (SHA-1 mismatch). Add this APK's SHA-1 & SHA-256 in Firebase Console for com.aistudio.madad.mrdnkp."
                     else ->
-                        "Google Sign-In failed. Check SHA-1/SHA-256 and Google Sign-In provider in Firebase Console."
+                        "Google Sign-In could not be completed right now. Please try again or sign in with Email."
                 }
                 onAuthError(friendly)
             }

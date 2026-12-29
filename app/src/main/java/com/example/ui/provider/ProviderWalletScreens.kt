@@ -8,11 +8,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -87,10 +90,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -110,6 +116,11 @@ import com.example.data.model.BookingStatus
 import com.example.data.model.ProviderProfile
 import com.example.data.model.ServiceCategory
 import com.example.data.model.VerificationStatus
+import android.widget.Toast
+import com.example.data.model.EscrowConfig
+import com.example.data.model.EscrowStatus
+import com.example.data.model.PaymentRecord
+import com.example.data.model.ProviderWallet
 import com.example.data.model.WithdrawalMethod
 import com.example.data.model.WithdrawalRequest
 import com.example.data.model.WithdrawalStatus
@@ -142,6 +153,8 @@ fun ProviderWalletScreen(
     categories: List<ServiceCategory>,
     bookingsState: UiState<List<Booking>>,
     withdrawalsState: UiState<List<WithdrawalRequest>>,
+    walletState: UiState<ProviderWallet?> = UiState.Success(null),
+    paymentRecordsState: UiState<List<PaymentRecord>> = UiState.Success(emptyList()),
     unreadNotificationCount: Int,
     onBackToDashboard: () -> Unit,
     onOpenNotifications: () -> Unit,
@@ -165,73 +178,86 @@ fun ProviderWalletScreen(
     }
 
     val bookings = (bookingsState as? UiState.Success)?.data.orEmpty()
+    val wallet = (walletState as? UiState.Success)?.data
+    val paymentRecords = (paymentRecordsState as? UiState.Success)?.data.orEmpty()
     val withdrawals = (withdrawalsState as? UiState.Success)?.data.orEmpty()
+
+    val availableBalancePkr = (wallet?.availableBalancePkr ?: 0L).coerceAtLeast(0L)
+    val heldBalancePkr = (wallet?.heldBalancePkr ?: 0L).coerceAtLeast(0L)
+    val pendingWithdrawalPkr = (wallet?.pendingWithdrawalPkr ?: 0L).coerceAtLeast(0L)
+    val totalWithdrawnPkr = (wallet?.totalWithdrawnPkr ?: 0L).coerceAtLeast(0L)
+    val totalCommissionPkr = (wallet?.totalCommissionPkr ?: 0L).coerceAtLeast(0L)
+    val totalEarningsPkr = (wallet?.totalEarnedPkr ?: 0L).coerceAtLeast(0L)
 
     val completedBookings = remember(bookings) {
         bookings.filter { it.status == BookingStatus.COMPLETED.value }
     }
-    val totalEarningsPkr = remember(completedBookings) {
-        completedBookings.sumOf { it.estimatedPricePkr }
-    }
-    val thisMonthEarningsPkr = remember(completedBookings) {
+    val thisMonthEarningsPkr = remember(paymentRecords) {
         val nowCal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Karachi"))
         val curYear = nowCal.get(Calendar.YEAR)
         val curMonth = nowCal.get(Calendar.MONTH)
-        completedBookings.filter { booking ->
-            val ts = booking.createdAt ?: return@filter true
+        paymentRecords.filter { rec ->
+            if (rec.escrowStatus != EscrowStatus.RELEASED.value) return@filter false
+            val ts = rec.releasedAt ?: rec.updatedAt ?: rec.createdAt ?: return@filter false
             val c = Calendar.getInstance(TimeZone.getTimeZone("Asia/Karachi")).apply {
                 time = ts.toDate()
             }
             c.get(Calendar.YEAR) == curYear && c.get(Calendar.MONTH) == curMonth
-        }.sumOf { it.estimatedPricePkr }
-    }
-    val withdrawnPkr = remember(withdrawals) {
-        withdrawals
-            .filter { it.status != WithdrawalStatus.REJECTED.value }
-            .sumOf { it.amountPkr }
-    }
-    val availableBalancePkr = remember(totalEarningsPkr, withdrawnPkr) {
-        (totalEarningsPkr - withdrawnPkr).coerceAtLeast(0L)
+        }.sumOf { it.providerNetPkr }
     }
 
-    var showAllTimeChart by rememberSaveable { mutableStateOf(false) }
+    var selectedPeriodName by rememberSaveable { mutableStateOf(EarningsPeriod.THIS_MONTH.name) }
+    val selectedPeriod = remember(selectedPeriodName) {
+        EarningsPeriod.entries.firstOrNull { it.name == selectedPeriodName } ?: EarningsPeriod.THIS_MONTH
+    }
+    var selectedBucketIndex by remember(selectedPeriod) { mutableStateOf<Int?>(null) }
     var showAllTransactionsSheet by remember { mutableStateOf(false) }
 
-    val weeklyBuckets = remember(completedBookings, showAllTimeChart) {
-        computeWeeklyBuckets(completedBookings, onlyThisMonth = !showAllTimeChart)
+    val analytics = remember(paymentRecords, completedBookings, selectedPeriod, lang) {
+        computeEarningsAnalytics(
+            paymentRecords = paymentRecords,
+            completedBookings = completedBookings,
+            period = selectedPeriod,
+            lang = lang
+        )
     }
-    val chartHighlightTotal = if (showAllTimeChart) totalEarningsPkr else thisMonthEarningsPkr
 
-    val ledgerItems = remember(completedBookings, withdrawals, lang) {
-        val earningsEntries = completedBookings.map { b ->
-            WalletLedgerItem(
-                id = "earn_${b.id}",
-                title = MadadStrings.bookingEarningLabel.get(lang),
-                subtitle = "#${b.id.take(16)}",
-                dateLabel = MadadStrings.formatPktTimestamp(b.createdAt).takeIf { it != "—" } ?: b.preferredAtText,
-                amountPkr = b.estimatedPricePkr,
-                isCredit = true,
-                sortEpochSec = b.createdAt?.seconds ?: 0L
-            )
-        }
-        val withdrawalEntries = withdrawals.map { w ->
-            val methodName = when (WithdrawalMethod.fromRaw(w.method)) {
-                WithdrawalMethod.JAZZCASH -> MadadStrings.methodJazzCash.get(lang)
-                WithdrawalMethod.EASYPAISA -> MadadStrings.methodEasyPaisa.get(lang)
-                WithdrawalMethod.BANK_TRANSFER -> MadadStrings.methodBankTransfer.get(lang)
+    val ledgerItems = remember(paymentRecords, withdrawals, lang) {
+        val payItems = paymentRecords.map { rec ->
+            val ts = rec.releasedAt ?: rec.verifiedAt ?: rec.createdAt
+            val statusBadge = when (EscrowStatus.fromRaw(rec.escrowStatus)) {
+                EscrowStatus.INITIATED -> MadadStrings.escrowInitiatedLabel.get(lang)
+                EscrowStatus.HELD -> MadadStrings.heldInEscrowLabel.get(lang)
+                EscrowStatus.RELEASED -> MadadStrings.escrowReleasedLabel.get(lang)
+                EscrowStatus.FAILED -> MadadStrings.escrowFailedLabel.get(lang)
+                EscrowStatus.REFUNDED -> MadadStrings.escrowRefundedLabel.get(lang)
+                else -> rec.escrowStatus
             }
             WalletLedgerItem(
+                id = "pay_${rec.bookingId}",
+                title = "${rec.serviceTitle} (${rec.customerName})",
+                subtitle = "Ref: ${rec.merchantTxnRefNo.ifBlank { rec.bookingId.take(10) }}",
+                dateLabel = MadadStrings.formatPktTimestamp(ts),
+                amountPkr = rec.providerNetPkr,
+                isCredit = true,
+                sortEpochSec = ts?.seconds ?: 0L,
+                statusBadge = statusBadge
+            )
+        }
+        val wItems = withdrawals.map { w ->
+            val ts = w.updatedAt ?: w.createdAt
+            WalletLedgerItem(
                 id = "wd_${w.id}",
-                title = "${MadadStrings.withdrawalDebitLabel.get(lang)} ($methodName)",
-                subtitle = "#${w.id.take(16)}",
-                dateLabel = MadadStrings.formatPktTimestamp(w.createdAt),
+                title = "${MadadStrings.withdrawalDebitLabel.get(lang)} (${w.method})",
+                subtitle = w.accountLabel,
+                dateLabel = MadadStrings.formatPktTimestamp(ts),
                 amountPkr = w.amountPkr,
                 isCredit = false,
-                sortEpochSec = w.createdAt?.seconds ?: 0L,
+                sortEpochSec = ts?.seconds ?: 0L,
                 statusBadge = w.status
             )
         }
-        (earningsEntries + withdrawalEntries).sortedByDescending { it.sortEpochSec }
+        (payItems + wItems).sortedByDescending { it.sortEpochSec }
     }
 
     val primaryCategory = categories.firstOrNull { it.id in provider.categoryIds }?.let {
@@ -289,7 +315,7 @@ fun ProviderWalletScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "M",
+                            text = "T",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                             color = Color.White
                         )
@@ -431,161 +457,296 @@ fun ProviderWalletScreen(
                 }
             }
 
-            // Available Balance Gradient Hero Card
+            // Available Balance Gradient Hero Card + Withdraw CTA
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 shadowElevation = 4.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(
                             Brush.horizontalGradient(listOf(BrandPrimaryBright, BrandPrimary))
                         )
                         .padding(horizontal = 16.dp, vertical = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(50.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color.White.copy(alpha = 0.22f)),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AccountBalanceWallet,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = MadadStrings.availableBalanceLabel.get(lang),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.90f)
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = MadadStrings.formatPkr(availableBalancePkr, lang),
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Surface(
-                        onClick = { onOpenWithdraw(availableBalancePkr) },
-                        shape = RoundedCornerShape(24.dp),
-                        color = Color.White,
-                        shadowElevation = 2.dp,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("wallet_withdraw_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(50.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White.copy(alpha = 0.22f)),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = MadadStrings.withdrawBtn.get(lang),
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = BrandPrimary
-                            )
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                imageVector = Icons.Outlined.AccountBalanceWallet,
                                 contentDescription = null,
-                                tint = BrandPrimary,
-                                modifier = Modifier.size(16.dp)
+                                tint = Color.White,
+                                modifier = Modifier.size(28.dp)
                             )
                         }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = MadadStrings.availableBalanceLabel.get(lang),
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White.copy(alpha = 0.92f)
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = if (walletState is UiState.Loading) "…" else MadadStrings.formatPkr(availableBalancePkr, lang),
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("wallet_available_balance_text")
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = MadadStrings.instantPayoutsSubtitle.get(lang),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.88f)
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = { onOpenWithdraw(availableBalancePkr) },
+                        enabled = walletState !is UiState.Loading && availableBalancePkr >= EscrowConfig.MIN_WITHDRAWAL_PKR,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.White,
+                            contentColor = BrandPrimary,
+                            disabledContainerColor = Color.White.copy(alpha = 0.45f),
+                            disabledContentColor = Color.White.copy(alpha = 0.9f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("wallet_withdraw_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = MadadStrings.withdrawBtn.get(lang),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (walletState !is UiState.Loading && availableBalancePkr < EscrowConfig.MIN_WITHDRAWAL_PKR) {
+                        Text(
+                            text = MadadStrings.walletNoBalanceHint.get(lang),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.88f)
+                        )
                     }
                 }
             }
 
-            // 3 Metric Stat Cards
+            // 3 Escrow Metric Stat Cards
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 WalletMetricCard(
+                    icon = Icons.Outlined.VerifiedUser,
+                    label = MadadStrings.heldInEscrowLabel.get(lang),
+                    value = MadadStrings.formatPkr(heldBalancePkr, lang),
+                    modifier = Modifier.weight(1f)
+                )
+                WalletMetricCard(
+                    icon = Icons.Outlined.CalendarToday,
+                    label = MadadStrings.pendingWithdrawalLabel.get(lang),
+                    value = MadadStrings.formatPkr(pendingWithdrawalPkr, lang),
+                    modifier = Modifier.weight(1f)
+                )
+                WalletMetricCard(
                     icon = Icons.Outlined.BarChart,
+                    label = MadadStrings.totalWithdrawnLabel.get(lang),
+                    value = MadadStrings.formatPkr(totalWithdrawnPkr, lang),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            // Lifetime Summary Row (Net Earned & 10% Commission)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                WalletMetricCard(
+                    icon = Icons.Outlined.WorkOutline,
                     label = MadadStrings.totalEarningsLabel.get(lang),
                     value = MadadStrings.formatPkr(totalEarningsPkr, lang),
                     modifier = Modifier.weight(1f)
                 )
                 WalletMetricCard(
-                    icon = Icons.Outlined.CalendarToday,
-                    label = MadadStrings.thisMonthLabel.get(lang),
-                    value = MadadStrings.formatPkr(thisMonthEarningsPkr, lang),
+                    icon = Icons.Outlined.Info,
+                    label = MadadStrings.commissionInfoLabel.get(lang),
+                    value = MadadStrings.formatPkr(totalCommissionPkr, lang),
                     modifier = Modifier.weight(1f)
-                )
-                WalletMetricCard(
-                    icon = Icons.Outlined.WorkOutline,
-                    label = MadadStrings.totalBookingsLabel.get(lang),
-                    value = bookings.size.toString(),
-                    modifier = Modifier.weight(0.88f)
                 )
             }
 
             // Earnings Analytics Chart Card
             Card(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    // Header
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = MadadStrings.earningsAnalyticsTitle.get(lang),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = MadadStrings.earningsAnalyticsTitle.get(lang),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = selectedPeriod.subtitle(lang),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         Surface(
-                            onClick = { showAllTimeChart = !showAllTimeChart },
-                            shape = RoundedCornerShape(14.dp),
-                            color = BrandPrimary.copy(alpha = 0.10f),
-                            modifier = Modifier.testTag("wallet_chart_period_toggle")
+                            shape = RoundedCornerShape(12.dp),
+                            color = BrandSecondary.copy(alpha = 0.12f)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            Text(
+                                text = if (lang == AppLanguage.UR) "${analytics.jobCount} مکمل" else "${analytics.jobCount} jobs",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = BrandSecondary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+
+                    // Multi-Range Filter Chips (Today / This Week / This Month / All Time)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        EarningsPeriod.entries.forEach { period ->
+                            val isSelected = period == selectedPeriod
+                            Surface(
+                                onClick = {
+                                    selectedPeriodName = period.name
+                                    selectedBucketIndex = null
+                                },
+                                shape = RoundedCornerShape(20.dp),
+                                color = if (isSelected) BrandPrimary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                border = if (isSelected) null else BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("wallet_period_${period.name.lowercase()}")
                             ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = period.label(lang),
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Period Summary KPI Row
+                    val focusedIdx = selectedBucketIndex?.takeIf { it in analytics.buckets.indices }
+                    val displayTotal = if (focusedIdx != null) analytics.buckets[focusedIdx].amountPkr else analytics.totalPkr
+                    val displayLabel = if (focusedIdx != null) {
+                        analytics.buckets[focusedIdx].label
+                    } else {
+                        selectedPeriod.label(lang)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = displayLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = MadadStrings.formatPkr(displayTotal, lang),
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = (-0.5).sp
+                                ),
+                                color = if (focusedIdx != null) BrandPrimary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Column(horizontalAlignment = Alignment.End) {
                                 Text(
-                                    text = if (showAllTimeChart) MadadStrings.allTimeLabel.get(lang)
-                                    else MadadStrings.thisMonthLabel.get(lang),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = BrandPrimary
+                                    text = if (lang == AppLanguage.UR) "زیادہ سے زیادہ" else "Peak",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = null,
-                                    tint = BrandPrimary,
-                                    modifier = Modifier.size(16.dp)
+                                Text(
+                                    text = formatCompactPkr(analytics.peakPkr),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = BrandSecondary
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = if (lang == AppLanguage.UR) "اوسط" else "Avg",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = formatCompactPkr(analytics.avgPkr),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
                     }
 
                     EarningsAreaChart(
-                        buckets = weeklyBuckets,
-                        highlightTotalText = MadadStrings.formatPkr(chartHighlightTotal, lang),
-                        emptyNote = MadadStrings.noChartDataNote.get(lang),
-                        lang = lang
+                        buckets = analytics.buckets,
+                        selectedIndex = focusedIdx,
+                        onSelectBucket = { idx ->
+                            selectedBucketIndex = if (selectedBucketIndex == idx) null else idx
+                        },
+                        emptyNote = if (lang == AppLanguage.UR) {
+                            "اس مدت میں ابھی کوئی مکمل کمائی نہیں۔ بکنگ مکمل ہوتے ہی گراف اپڈیٹ ہوگا۔"
+                        } else {
+                            "No completed earnings in this period yet. Tap a point later to inspect exact amounts."
+                        }
                     )
                 }
             }
@@ -620,7 +781,7 @@ fun ProviderWalletScreen(
                 }
             }
 
-            if (bookingsState is UiState.Loading || withdrawalsState is UiState.Loading) {
+            if (bookingsState is UiState.Loading) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -745,173 +906,210 @@ private fun WalletMetricCard(
 
 @Composable
 private fun EarningsAreaChart(
-    buckets: List<Long>,
-    highlightTotalText: String,
-    emptyNote: String,
-    lang: AppLanguage
+    buckets: List<EarningsBucket>,
+    selectedIndex: Int?,
+    onSelectBucket: (Int) -> Unit,
+    emptyNote: String
 ) {
-    val maxVal = (buckets.maxOrNull() ?: 0L).coerceAtLeast(1000L)
-    val step = ((maxVal + 399L) / 3L / 100L).coerceAtLeast(1L) * 100L
-    val ceiling = step * 3L
-    val hasEarnings = buckets.any { it > 0L }
-    val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+    val rawMax = buckets.maxOfOrNull { it.amountPkr } ?: 0L
+    val hasEarnings = rawMax > 0L
+    val ceiling = remember(rawMax) { computeNiceChartCeiling(rawMax) }
+    val step = ceiling / 4L
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
     val surfaceColor = MaterialTheme.colorScheme.surface
+    val lineColor = if (hasEarnings) BrandPrimary else MaterialTheme.colorScheme.outlineVariant
+    val accentFillTop = if (hasEarnings) BrandPrimary.copy(alpha = 0.26f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top
+        ) {
+            // Y-axis Labels (aligned to 5 dashed horizontal gridlines)
+            Column(
+                modifier = Modifier
+                    .width(40.dp)
+                    .height(164.dp)
+                    .padding(top = 6.dp, bottom = 6.dp, end = 6.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.End
             ) {
-                // Y-axis Labels
-                Column(
+                listOf(ceiling, step * 3L, step * 2L, step, 0L).forEach { tick ->
+                    Text(
+                        text = formatAxisTick(tick),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 10.5.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            // Interactive Smooth Area Chart Canvas
+            Box(modifier = Modifier.weight(1f)) {
+                Canvas(
                     modifier = Modifier
-                        .height(140.dp)
-                        .padding(end = 8.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                    horizontalAlignment = Alignment.End
+                        .fillMaxWidth()
+                        .height(164.dp)
+                        .testTag("wallet_earnings_chart_canvas")
+                        .pointerInput(buckets) {
+                            detectTapGestures { offset ->
+                                if (buckets.size < 2) return@detectTapGestures
+                                val padH = 12.dp.toPx()
+                                val usableW = (size.width - padH * 2f).coerceAtLeast(1f)
+                                val frac = ((offset.x - padH) / usableW).coerceIn(0f, 1f)
+                                val idx = kotlin.math.round(frac * (buckets.size - 1)).toInt()
+                                    .coerceIn(0, buckets.lastIndex)
+                                onSelectBucket(idx)
+                            }
+                        }
                 ) {
-                    listOf(ceiling, step * 2L, step, 0L).forEach { tick ->
-                        Text(
-                            text = if (tick >= 1000L) "${tick / 1000L}k" else tick.toString(),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 11.5.sp
-                            ),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    val padH = 12.dp.toPx()
+                    val padV = 12.dp.toPx()
+                    val usableW = (size.width - padH * 2f).coerceAtLeast(10f)
+                    val usableH = (size.height - padV * 2f).coerceAtLeast(10f)
+                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+
+                    // 5 dashed horizontal gridlines
+                    for (i in 0..4) {
+                        val y = padV + usableH * (i / 4f)
+                        drawLine(
+                            color = gridColor,
+                            start = Offset(padH, y),
+                            end = Offset(size.width - padH, y),
+                            strokeWidth = if (i == 4) 1.2.dp.toPx() else 0.9.dp.toPx(),
+                            pathEffect = if (i == 4) null else dashEffect
                         )
                     }
-                }
 
-                // Smooth Area Chart Canvas
-                Box(modifier = Modifier.weight(1f)) {
-                    Canvas(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(140.dp)
-                    ) {
-                        val chartW = size.width
-                        val chartH = size.height
-                        val padH = 14.dp.toPx()
-                        val usableH = (chartH - padH * 2f).coerceAtLeast(10f)
-
-                        // Horizontal dashed/subtle grid lines
-                        for (i in 0..3) {
-                            val y = padH + usableH * (i / 3f)
-                            drawLine(
-                                color = gridColor,
-                                start = Offset(0f, y),
-                                end = Offset(chartW, y),
-                                strokeWidth = 1.dp.toPx()
+                    if (buckets.size >= 2) {
+                        val stepX = usableW / (buckets.size - 1).coerceAtLeast(1)
+                        val points = buckets.mapIndexed { idx, bucket ->
+                            val ratio = (bucket.amountPkr.toFloat() / ceiling.toFloat()).coerceIn(0f, 1f)
+                            Offset(
+                                x = padH + idx * stepX,
+                                y = padV + usableH * (1f - ratio)
                             )
                         }
 
-                        if (buckets.size >= 2) {
-                            val stepX = chartW / (buckets.size - 1).coerceAtLeast(1)
-                            val points = buckets.mapIndexed { idx, value ->
-                                val ratio = (value.toFloat() / ceiling.toFloat()).coerceIn(0f, 1f)
-                                Offset(
-                                    x = idx * stepX,
-                                    y = padH + usableH * (1f - ratio)
+                        // Active vertical guide line when tapped
+                        if (selectedIndex != null && selectedIndex in points.indices) {
+                            val activePt = points[selectedIndex]
+                            drawLine(
+                                color = BrandPrimary.copy(alpha = 0.45f),
+                                start = Offset(activePt.x, padV),
+                                end = Offset(activePt.x, padV + usableH),
+                                strokeWidth = 1.2.dp.toPx(),
+                                pathEffect = dashEffect
+                            )
+                        }
+
+                        val linePath = Path().apply {
+                            moveTo(points.first().x, points.first().y)
+                            for (i in 1 until points.size) {
+                                val prev = points[i - 1]
+                                val cur = points[i]
+                                val midX = (prev.x + cur.x) / 2f
+                                cubicTo(midX, prev.y, midX, cur.y, cur.x, cur.y)
+                            }
+                        }
+
+                        val fillPath = Path().apply {
+                            addPath(linePath)
+                            lineTo(points.last().x, padV + usableH)
+                            lineTo(points.first().x, padV + usableH)
+                            close()
+                        }
+
+                        drawPath(
+                            path = fillPath,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    accentFillTop,
+                                    accentFillTop.copy(alpha = 0.01f)
+                                ),
+                                startY = padV,
+                                endY = padV + usableH
+                            )
+                        )
+
+                        drawPath(
+                            path = linePath,
+                            color = lineColor,
+                            style = Stroke(
+                                width = if (hasEarnings) 2.8.dp.toPx() else 1.8.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round,
+                                pathEffect = if (hasEarnings) null else dashEffect
+                            )
+                        )
+
+                        points.forEachIndexed { idx, pt ->
+                            val isActive = idx == selectedIndex
+                            if (isActive) {
+                                drawCircle(
+                                    color = BrandPrimary.copy(alpha = 0.18f),
+                                    radius = 10.dp.toPx(),
+                                    center = pt
                                 )
                             }
-
-                            val linePath = Path().apply {
-                                moveTo(points.first().x, points.first().y)
-                                for (i in 1 until points.size) {
-                                    val prev = points[i - 1]
-                                    val cur = points[i]
-                                    val midX = (prev.x + cur.x) / 2f
-                                    cubicTo(midX, prev.y, midX, cur.y, cur.x, cur.y)
-                                }
-                            }
-
-                            val fillPath = Path().apply {
-                                addPath(linePath)
-                                lineTo(points.last().x, padH + usableH)
-                                lineTo(points.first().x, padH + usableH)
-                                close()
-                            }
-
-                            drawPath(
-                                path = fillPath,
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(
-                                        BrandPrimary.copy(alpha = 0.28f),
-                                        BrandPrimary.copy(alpha = 0.02f)
-                                    ),
-                                    startY = padH,
-                                    endY = padH + usableH
-                                )
-                            )
-
-                            drawPath(
-                                path = linePath,
-                                color = BrandPrimary,
-                                style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
-                            )
-
-                            points.forEach { pt ->
+                            if (hasEarnings || isActive) {
                                 drawCircle(
                                     color = surfaceColor,
-                                    radius = 5.dp.toPx(),
+                                    radius = if (isActive) 5.5.dp.toPx() else 3.5.dp.toPx(),
                                     center = pt
                                 )
                                 drawCircle(
-                                    color = BrandPrimary,
-                                    radius = 5.dp.toPx(),
+                                    color = if (isActive) BrandPrimary else lineColor,
+                                    radius = if (isActive) 5.5.dp.toPx() else 3.5.dp.toPx(),
                                     center = pt,
-                                    style = Stroke(width = 2.5.dp.toPx())
+                                    style = Stroke(width = if (isActive) 2.5.dp.toPx() else 2.dp.toPx())
                                 )
                             }
                         }
-                    }
-
-                    // Peak Tooltip Pill
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = BrandPrimary,
-                        shadowElevation = 2.dp,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 2.dp, end = 4.dp)
-                    ) {
-                        Text(
-                            text = highlightTotalText,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
                     }
                 }
             }
         }
 
+        // Dynamic X-axis Labels aligned under every data point
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 28.dp),
+                .padding(start = 42.dp, end = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            listOf("1-7", "8-14", "15-21", "22-30").forEach { rangeLabel ->
+            buckets.forEachIndexed { idx, bucket ->
+                val isSelected = idx == selectedIndex
                 Text(
-                    text = rangeLabel,
+                    text = bucket.label,
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 12.sp
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 11.sp
                     ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (isSelected) BrandPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    modifier = Modifier.clickable { onSelectBucket(idx) }
                 )
             }
         }
 
         if (!hasEarnings) {
-            Text(
-                text = emptyNote,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp)
-            )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = emptyNote,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                )
+            }
         }
     }
 }
@@ -1013,54 +1211,55 @@ fun WithdrawalRequestScreen(
         holderTitle: String
     ) -> Unit
 ) {
-    BackHandler(onBack = onBack)
-
-    val initialMethod = remember(savedDefaultMethod) {
-        WithdrawalMethod.entries.firstOrNull { it.value == savedDefaultMethod } ?: WithdrawalMethod.JAZZCASH
+    BackHandler(enabled = !isBusy, onBack = onBack)
+    val context = LocalContext.current
+    var amountInput by rememberSaveable {
+        mutableStateOf(
+            if (availableBalancePkr >= EscrowConfig.MIN_WITHDRAWAL_PKR) availableBalancePkr.toString() else ""
+        )
     }
-    var amountInput by rememberSaveable { mutableStateOf("") }
-    var selectedMethod by rememberSaveable { mutableStateOf(initialMethod) }
-    var accountInput by rememberSaveable { mutableStateOf(savedDefaultAccount.ifBlank { defaultAccountPhone }) }
-    var bankNameInput by rememberSaveable { mutableStateOf(savedDefaultBank) }
-    var holderTitleInput by rememberSaveable { mutableStateOf(savedDefaultTitle) }
-    var validationError by remember { mutableStateOf<String?>(null) }
-    var showHelpDialog by remember { mutableStateOf(false) }
+    var selectedMethod by rememberSaveable {
+        mutableStateOf(
+            if (savedDefaultMethod.equals("EASYPAISA", ignoreCase = true)) WithdrawalMethod.EASYPAISA
+            else WithdrawalMethod.JAZZCASH
+        )
+    }
+    var accountPhone by rememberSaveable {
+        mutableStateOf(savedDefaultAccount.ifBlank { defaultAccountPhone })
+    }
+    var holderName by rememberSaveable {
+        mutableStateOf(savedDefaultTitle)
+    }
+    var localError by remember { mutableStateOf<String?>(null) }
 
-    val parsedAmount = amountInput.toLongOrNull() ?: 0L
-    val flatFeePkr = if (parsedAmount >= 500L) 50L else 0L
-    val netReceivePkr = (parsedAmount - flatFeePkr).coerceAtLeast(0L)
+    val parsedAmount = remember(amountInput) {
+        amountInput.filter { it.isDigit() }.toLongOrNull() ?: 0L
+    }
 
     Scaffold(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
         containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0)
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding(),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            LazyColumn(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            Box(
                 modifier = Modifier
-                    .widthIn(max = 600.dp)
-                    .fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.background)
+                    .statusBarsPadding(),
+                contentAlignment = Alignment.Center
             ) {
-                item {
-                // Top Bar
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .widthIn(max = 600.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        onClick = onBack,
+                        onClick = { if (!isBusy) onBack() },
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surface,
                         shadowElevation = 2.dp,
@@ -1076,546 +1275,559 @@ fun WithdrawalRequestScreen(
                             )
                         }
                     }
-
                     Text(
                         text = MadadStrings.withdrawalRequestTitle.get(lang),
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onBackground
                     )
-
+                    Spacer(modifier = Modifier.size(48.dp))
+                }
+            }
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .imePadding()
+                .navigationBarsPadding(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            LazyColumn(
+                modifier = Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Server Balance Banner
+                item {
                     Surface(
-                        onClick = { showHelpDialog = true },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface,
-                        shadowElevation = 2.dp,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("withdrawal_help_button")
+                        shape = RoundedCornerShape(18.dp),
+                        color = BrandPrimary.copy(alpha = 0.10f),
+                        border = BorderStroke(1.dp, BrandPrimary.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Outlined.HeadsetMic,
-                                contentDescription = MadadStrings.withdrawalHelpTitle.get(lang),
-                                tint = BrandPrimary
-                            )
-                        }
-                    }
-                }
-
-                // Available Balance Blue Gradient Card
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    shadowElevation = 4.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Brush.horizontalGradient(listOf(BrandPrimaryBright, BrandPrimary)))
-                            .padding(horizontal = 20.dp, vertical = 22.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(60.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.White.copy(alpha = 0.22f)),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AccountBalanceWallet,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(34.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Column {
-                            Text(
-                                text = MadadStrings.availableBalanceLabel.get(lang),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = Color.White.copy(alpha = 0.90f)
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = MadadStrings.formatPkr(availableBalancePkr, lang),
-                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                color = Color.White
-                            )
-                        }
-                    }
-                }
-
-                // Withdraw Amount Input
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = MadadStrings.withdrawAmountTitle.get(lang),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                    )
-
-                    OutlinedTextField(
-                        value = amountInput,
-                        onValueChange = { raw ->
-                            amountInput = raw.filter { it.isDigit() }.take(7)
-                            validationError = null
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        leadingIcon = {
-                            Text(
-                                text = if (lang == AppLanguage.UR) "روپے" else "PKR",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = BrandPrimary,
-                                modifier = Modifier.padding(start = 12.dp)
-                            )
-                        },
-                        placeholder = {
-                            Text(MadadStrings.enterAmountMinHint.get(lang))
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                            focusedBorderColor = BrandPrimary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("withdrawal_amount_input")
-                    )
-
-                    // Quick Amount Preset Chips
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(500L, 1000L, 2500L, 5000L).forEach { preset ->
-                            val selected = parsedAmount == preset
-                            Surface(
-                                onClick = {
-                                    amountInput = preset.toString()
-                                    validationError = null
-                                },
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (selected) BrandPrimary else MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selected) BrandPrimary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                                ),
-                                shadowElevation = if (selected) 2.dp else 0.dp,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("withdrawal_preset_$preset")
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp)
-                                ) {
-                                    Text(
-                                        text = if (lang == AppLanguage.UR) "$preset" else "Rs $preset",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Payout Method Selector + Account Field
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = MadadStrings.payoutMethodLabel.get(lang),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                        )
-                        if (savedDefaultAccount.isNotBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = BrandSecondary.copy(alpha = 0.14f)
-                            ) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = MadadStrings.savedDefaultChip.get(lang),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = BrandSecondary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    text = MadadStrings.availableBalanceLabel.get(lang),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                            }
-                        }
-                    }
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(
-                            WithdrawalMethod.JAZZCASH to MadadStrings.methodJazzCash.get(lang),
-                            WithdrawalMethod.EASYPAISA to MadadStrings.methodEasyPaisa.get(lang),
-                            WithdrawalMethod.BANK_TRANSFER to MadadStrings.methodBankTransfer.get(lang)
-                        ).forEach { (method, label) ->
-                            val selected = selectedMethod == method
-                            FilterChip(
-                                selected = selected,
-                                onClick = {
-                                    selectedMethod = method
-                                    validationError = null
-                                },
-                                label = {
-                                    Text(
-                                        text = label,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = BrandPrimary,
-                                    selectedLabelColor = Color.White
-                                ),
-                                modifier = Modifier.testTag("payout_method_${method.name.lowercase()}")
-                            )
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = holderTitleInput,
-                        onValueChange = {
-                            holderTitleInput = it.take(60)
-                            validationError = null
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        label = { Text(MadadStrings.payoutHolderTitleLabel.get(lang)) },
-                        placeholder = { Text(MadadStrings.payoutHolderTitleHint.get(lang)) },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                            focusedBorderColor = BrandPrimary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("withdrawal_holder_title_input")
-                    )
-
-                    if (selectedMethod == WithdrawalMethod.BANK_TRANSFER) {
-                        OutlinedTextField(
-                            value = bankNameInput,
-                            onValueChange = {
-                                bankNameInput = it.take(60)
-                                validationError = null
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
-                            label = { Text(MadadStrings.payoutBankNameLabel.get(lang)) },
-                            placeholder = { Text(MadadStrings.payoutBankNameHint.get(lang)) },
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                                focusedBorderColor = BrandPrimary,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("withdrawal_bank_name_input")
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = accountInput,
-                        onValueChange = {
-                            accountInput = it.take(60)
-                            validationError = null
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        label = { Text(MadadStrings.payoutAccountLabel.get(lang)) },
-                        placeholder = {
-                            Text(
-                                if (selectedMethod == WithdrawalMethod.BANK_TRANSFER) {
-                                    MadadStrings.payoutIbanOrAccountHint.get(lang)
-                                } else {
-                                    MadadStrings.payoutAccountHint.get(lang)
-                                }
-                            )
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                            focusedBorderColor = BrandPrimary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("withdrawal_account_input")
-                    )
-                }
-
-                // Fee Summary Card
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = BrandPrimary.copy(alpha = 0.08f),
-                    border = BorderStroke(1.dp, BrandPrimary.copy(alpha = 0.16f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Info,
-                            contentDescription = null,
-                            tint = BrandPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "${MadadStrings.withdrawalFeeLabel.get(lang)} ${MadadStrings.formatPkr(50L, lang)}",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "${MadadStrings.youWillReceiveLabel.get(lang)} ${MadadStrings.formatPkr(netReceivePkr, lang)}",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-
-                val activeError = validationError ?: serverError
-                if (!activeError.isNullOrBlank()) {
-                    Text(
-                        text = activeError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-
-                // Request Withdrawal Primary Button
-                Button(
-                    onClick = {
-                        when {
-                            parsedAmount < 500L -> validationError = MadadStrings.minWithdrawalError.get(lang)
-                            parsedAmount > availableBalancePkr -> validationError = MadadStrings.insufficientBalanceError.get(lang)
-                            else -> {
-                                val res = PaymentValidationHelper.validateWithdrawalInput(
-                                    method = selectedMethod,
-                                    accountRaw = accountInput,
-                                    holderTitle = holderTitleInput,
-                                    bankName = bankNameInput
-                                )
-                                if (!res.valid) {
-                                    validationError = when (res.errorKey) {
-                                        "INVALID_HOLDER_TITLE" -> MadadStrings.invalidHolderTitleError.get(lang)
-                                        "INVALID_WALLET_PHONE" -> MadadStrings.invalidWalletPhoneError.get(lang)
-                                        "INVALID_BANK_NAME" -> MadadStrings.invalidBankNameError.get(lang)
-                                        "INVALID_BANK_ACCOUNT" -> MadadStrings.invalidBankAccountError.get(lang)
-                                        else -> MadadStrings.invalidPayoutAccountError.get(lang)
-                                    }
-                                } else {
-                                    onSubmitWithdrawal(
-                                        parsedAmount,
-                                        50L,
-                                        selectedMethod,
-                                        res.formattedAccountLabel,
-                                        accountInput.trim(),
-                                        bankNameInput.trim(),
-                                        holderTitleInput.trim()
-                                    )
-                                }
-                            }
-                        }
-                    },
-                    enabled = !isBusy,
-                    shape = RoundedCornerShape(28.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("submit_withdrawal_button")
-                ) {
-                    if (isBusy) {
-                        CircularProgressIndicator(
-                            color = Color.White,
-                            strokeWidth = 2.5.dp,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Send,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = MadadStrings.requestWithdrawalCta.get(lang),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
-                    }
-                }
-
-                // OR Divider
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    HorizontalDivider(
-                        modifier = Modifier.weight(1f),
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                    )
-                    Text(
-                        text = MadadStrings.orDividerLabel.get(lang),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.weight(1f),
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                    )
-                }
-
-                // Instant Withdrawals Card
-                Card(
-                    onClick = {
-                        selectedMethod = WithdrawalMethod.EASYPAISA
-                        if (accountInput.isBlank() && defaultAccountPhone.isNotBlank()) {
-                            accountInput = defaultAccountPhone
-                        }
-                    },
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("instant_payouts_card")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(modifier = Modifier.size(52.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(BrandPrimary.copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AccountBalanceWallet,
-                                    contentDescription = null,
-                                    tint = BrandPrimary,
-                                    modifier = Modifier.size(28.dp)
+                                Text(
+                                    text = MadadStrings.formatPkr(availableBalancePkr, lang),
+                                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = BrandPrimary
                                 )
                             }
                             Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
+                                imageVector = Icons.Outlined.VerifiedUser,
                                 contentDescription = null,
                                 tint = BrandSecondary,
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .align(Alignment.BottomEnd)
-                                    .background(MaterialTheme.colorScheme.surface, CircleShape)
+                                modifier = Modifier.size(28.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                    }
+                }
+
+                // Amount Card
+                item {
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
                             Text(
-                                text = MadadStrings.instantPayoutsTitle.get(lang),
+                                text = MadadStrings.withdrawAmountTitle.get(lang),
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                             )
+                            OutlinedTextField(
+                                value = amountInput,
+                                onValueChange = { raw ->
+                                    if (!isBusy) {
+                                        amountInput = raw.filter { it.isDigit() }.take(7)
+                                        localError = null
+                                    }
+                                },
+                                placeholder = { Text(MadadStrings.enterAmountMinHint.get(lang)) },
+                                prefix = { Text("Rs. ", fontWeight = FontWeight.Bold) },
+                                singleLine = true,
+                                enabled = !isBusy,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("withdrawal_amount_input")
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(500L, 1000L, 2000L, 5000L)
+                                    .filter { it <= availableBalancePkr }
+                                    .forEach { preset ->
+                                        FilterChip(
+                                            selected = parsedAmount == preset,
+                                            onClick = {
+                                                if (!isBusy) {
+                                                    amountInput = preset.toString()
+                                                    localError = null
+                                                }
+                                            },
+                                            label = { Text("Rs. $preset") },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        )
+                                    }
+                                if (availableBalancePkr >= EscrowConfig.MIN_WITHDRAWAL_PKR) {
+                                    FilterChip(
+                                        selected = parsedAmount == availableBalancePkr,
+                                        onClick = {
+                                            if (!isBusy) {
+                                                amountInput = availableBalancePkr.toString()
+                                                localError = null
+                                            }
+                                        },
+                                        label = { Text("Max") },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Payout Method & Account Card
+                item {
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
                             Text(
-                                text = MadadStrings.payoutVerificationHonestNote.get(lang),
-                                style = MaterialTheme.typography.bodySmall,
+                                text = MadadStrings.payoutMethodLabel.get(lang),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                FilterChip(
+                                    selected = selectedMethod == WithdrawalMethod.JAZZCASH,
+                                    onClick = { if (!isBusy) selectedMethod = WithdrawalMethod.JAZZCASH },
+                                    label = { Text(MadadStrings.methodJazzCash.get(lang)) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = BrandPrimary.copy(alpha = 0.16f),
+                                        selectedLabelColor = BrandPrimary
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("withdrawal_method_jazzcash")
+                                )
+                                FilterChip(
+                                    selected = selectedMethod == WithdrawalMethod.EASYPAISA,
+                                    onClick = { if (!isBusy) selectedMethod = WithdrawalMethod.EASYPAISA },
+                                    label = { Text(MadadStrings.methodEasyPaisa.get(lang)) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = BrandSecondary.copy(alpha = 0.16f),
+                                        selectedLabelColor = BrandSecondary
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("withdrawal_method_easypaisa")
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = accountPhone,
+                                onValueChange = {
+                                    if (!isBusy) {
+                                        accountPhone = it.take(20)
+                                        localError = null
+                                    }
+                                },
+                                label = { Text(MadadStrings.payoutAccountLabel.get(lang)) },
+                                placeholder = { Text(MadadStrings.payoutAccountHint.get(lang)) },
+                                singleLine = true,
+                                enabled = !isBusy,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("withdrawal_account_input")
+                            )
+
+                            OutlinedTextField(
+                                value = holderName,
+                                onValueChange = {
+                                    if (!isBusy) {
+                                        holderName = it.take(50)
+                                        localError = null
+                                    }
+                                },
+                                label = { Text(MadadStrings.holderNameLabel.get(lang)) },
+                                placeholder = { Text(MadadStrings.holderNameHint.get(lang)) },
+                                singleLine = true,
+                                enabled = !isBusy,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("withdrawal_holder_input")
+                            )
+                        }
+                    }
+                }
+
+                // Summary Card
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = MadadStrings.withdrawalFeeLabel.get(lang),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "Rs. 0",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                    color = BrandSecondary
+                                )
+                            }
+                            HorizontalDivider()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = MadadStrings.youWillReceiveLabel.get(lang),
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                )
+                                Text(
+                                    text = MadadStrings.formatPkr(parsedAmount, lang),
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = BrandPrimary
+                                )
+                            }
+                            Text(
+                                text = MadadStrings.transactionsSecureNote.get(lang),
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 }
 
-                // Security Footer Note
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.VerifiedUser,
-                        contentDescription = null,
-                        tint = BrandPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = MadadStrings.transactionsSecureNote.get(lang),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                val errMsg = localError ?: serverError
+                if (errMsg != null) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = BrandError.copy(alpha = 0.12f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = errMsg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = BrandError,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                item {
+                    Button(
+                        onClick = {
+                            if (isBusy) return@Button
+                            localError = null
+                            if (parsedAmount < EscrowConfig.MIN_WITHDRAWAL_PKR) {
+                                localError = MadadStrings.minWithdrawalError.get(lang)
+                                return@Button
+                            }
+                            if (parsedAmount > availableBalancePkr) {
+                                localError = MadadStrings.insufficientBalanceError.get(lang)
+                                return@Button
+                            }
+                            val validation = PaymentValidationHelper.validateWithdrawalInput(
+                                method = selectedMethod,
+                                accountRaw = accountPhone,
+                                holderTitle = holderName,
+                                bankName = ""
+                            )
+                            if (!validation.valid) {
+                                localError = MadadStrings.invalidPayoutAccountError.get(lang)
+                                return@Button
+                            }
+                            onSubmitWithdrawal(
+                                parsedAmount,
+                                0L,
+                                selectedMethod,
+                                validation.formattedAccountLabel,
+                                accountPhone.trim(),
+                                "",
+                                holderName.trim()
+                            )
+                        },
+                        enabled = !isBusy && availableBalancePkr >= EscrowConfig.MIN_WITHDRAWAL_PKR,
+                        shape = RoundedCornerShape(24.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("withdrawal_submit_button")
+                    ) {
+                        if (isBusy) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        } else {
+                            Text(
+                                text = MadadStrings.requestWithdrawalCta.get(lang),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    Spacer(modifier = Modifier.height(16.dp))
                 }
             }
         }
-    }
-
-    if (showHelpDialog) {
-        AlertDialog(
-            onDismissRequest = { showHelpDialog = false },
-            title = { Text(MadadStrings.withdrawalHelpTitle.get(lang)) },
-            text = { Text(MadadStrings.withdrawalHelpBody.get(lang)) },
-            confirmButton = {
-                TextButton(onClick = { showHelpDialog = false }) {
-                    Text(MadadStrings.closeBtn.get(lang))
-                }
-            }
-        )
     }
 }
 
-private fun computeWeeklyBuckets(
-    completedBookings: List<Booking>,
-    onlyThisMonth: Boolean
-): List<Long> {
-    val buckets = longArrayOf(0L, 0L, 0L, 0L)
-    val nowCal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Karachi"))
-    val curYear = nowCal.get(Calendar.YEAR)
-    val curMonth = nowCal.get(Calendar.MONTH)
+private enum class EarningsPeriod {
+    TODAY,
+    THIS_WEEK,
+    THIS_MONTH,
+    ALL_TIME;
 
-    completedBookings.forEachIndexed { index, booking ->
-        val ts: Timestamp? = booking.createdAt
-        if (ts != null) {
-            val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Karachi")).apply {
-                time = ts.toDate()
-            }
-            if (!onlyThisMonth || (cal.get(Calendar.YEAR) == curYear && cal.get(Calendar.MONTH) == curMonth)) {
-                val dom = cal.get(Calendar.DAY_OF_MONTH)
-                val bucketIdx = when {
-                    dom <= 7 -> 0
-                    dom <= 14 -> 1
-                    dom <= 21 -> 2
-                    else -> 3
-                }
-                buckets[bucketIdx] += booking.estimatedPricePkr
-            }
-        } else {
-            val bucketIdx = index % 4
-            buckets[bucketIdx] += booking.estimatedPricePkr
+    fun label(lang: AppLanguage): String = when (this) {
+        TODAY -> if (lang == AppLanguage.UR) "آج" else "Today"
+        THIS_WEEK -> if (lang == AppLanguage.UR) "یہ ہفتہ" else "This Week"
+        THIS_MONTH -> if (lang == AppLanguage.UR) "یہ مہینہ" else "This Month"
+        ALL_TIME -> if (lang == AppLanguage.UR) "مکمل" else "All Time"
+    }
+
+    fun subtitle(lang: AppLanguage): String = when (this) {
+        TODAY -> if (lang == AppLanguage.UR) "آج کے اوقات کے مطابق" else "Hourly breakdown (PKT)"
+        THIS_WEEK -> if (lang == AppLanguage.UR) "گزشتہ 7 دنوں کی تفصیل" else "Daily breakdown (Mon–Sun)"
+        THIS_MONTH -> if (lang == AppLanguage.UR) "اس مہینے کے ہفتہ وار اعداد" else "Weekly breakdown"
+        ALL_TIME -> if (lang == AppLanguage.UR) "گزشتہ 6 مہینوں کا رجحان" else "Last 6 months trend"
+    }
+}
+
+private data class EarningsBucket(
+    val label: String,
+    val amountPkr: Long
+)
+
+private data class EarningsAnalyticsData(
+    val buckets: List<EarningsBucket>,
+    val totalPkr: Long,
+    val peakPkr: Long,
+    val avgPkr: Long,
+    val jobCount: Int
+)
+
+private fun computeNiceChartCeiling(rawMax: Long): Long {
+    if (rawMax <= 0L) return 1000L
+    val candidates = listOf(400L, 1000L, 2000L, 4000L, 8000L, 10000L, 20000L, 40000L, 80000L, 100000L, 200000L, 500000L)
+    candidates.firstOrNull { it >= rawMax }?.let { return it }
+    val step = ((rawMax + 3L) / 4L)
+    val mag = Math.pow(10.0, kotlin.math.floor(kotlin.math.log10(step.toDouble()))).toLong().coerceAtLeast(1L)
+    val roundedStep = kotlin.math.ceil(step.toDouble() / mag.toDouble()).toLong() * mag
+    return roundedStep * 4L
+}
+
+private fun formatAxisTick(tick: Long): String = when {
+    tick >= 100_000L -> "${tick / 1000L}k"
+    tick >= 1_000L && tick % 1_000L == 0L -> "${tick / 1_000L}k"
+    tick >= 1_000L -> String.format("%.1fk", tick / 1000.0)
+    else -> tick.toString()
+}
+
+private fun formatCompactPkr(amount: Long): String = when {
+    amount >= 100_000L -> "Rs ${amount / 1000L}k"
+    amount >= 1_000L && amount % 1_000L == 0L -> "Rs ${amount / 1000L}k"
+    amount >= 1_000L -> String.format("Rs %.1fk", amount / 1000.0)
+    else -> "Rs $amount"
+}
+
+private fun computeEarningsAnalytics(
+    paymentRecords: List<PaymentRecord>,
+    completedBookings: List<Booking>,
+    period: EarningsPeriod,
+    lang: AppLanguage
+): EarningsAnalyticsData {
+    val tz = TimeZone.getTimeZone("Asia/Karachi")
+    val now = Calendar.getInstance(tz)
+    val curYear = now.get(Calendar.YEAR)
+    val curMonth = now.get(Calendar.MONTH)
+    val curDayOfYear = now.get(Calendar.DAY_OF_YEAR)
+    val curWeekYear = now.get(Calendar.WEEK_OF_YEAR)
+
+    // Combine server-released escrow records with legacy/cash completed bookings without double counting
+    val releasedBookingIds = paymentRecords
+        .filter { it.escrowStatus == EscrowStatus.RELEASED.value }
+        .map { it.bookingId }
+        .toSet()
+
+    val entries = mutableListOf<Pair<Timestamp, Long>>()
+    paymentRecords.forEach { rec ->
+        if (rec.escrowStatus == EscrowStatus.RELEASED.value) {
+            val ts = rec.releasedAt ?: rec.updatedAt ?: rec.createdAt ?: return@forEach
+            entries.add(ts to rec.providerNetPkr.coerceAtLeast(0L))
         }
     }
-    return buckets.toList()
+    completedBookings.forEach { b ->
+        if (b.id !in releasedBookingIds) {
+            val ts = b.completedAt ?: b.updatedAt ?: b.createdAt ?: return@forEach
+            val amt = (b.finalAmountPkr ?: b.estimatedPricePkr).coerceAtLeast(0L)
+            entries.add(ts to amt)
+        }
+    }
+
+    val buckets: List<EarningsBucket>
+    var jobCount = 0
+
+    when (period) {
+        EarningsPeriod.TODAY -> {
+            val labels = listOf("12a", "4a", "8a", "12p", "4p", "8p")
+            val sums = LongArray(6)
+            entries.forEach { (ts, amt) ->
+                val c = Calendar.getInstance(tz).apply { time = ts.toDate() }
+                if (c.get(Calendar.YEAR) == curYear && c.get(Calendar.DAY_OF_YEAR) == curDayOfYear) {
+                    val idx = (c.get(Calendar.HOUR_OF_DAY) / 4).coerceIn(0, 5)
+                    sums[idx] += amt
+                    jobCount++
+                }
+            }
+            buckets = labels.mapIndexed { idx, lbl -> EarningsBucket(lbl, sums[idx]) }
+        }
+
+        EarningsPeriod.THIS_WEEK -> {
+            val labels = if (lang == AppLanguage.UR) {
+                listOf("پیر", "منگل", "بدھ", "جمعرات", "جمعہ", "ہفتہ", "اتوار")
+            } else {
+                listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+            }
+            val sums = LongArray(7)
+            entries.forEach { (ts, amt) ->
+                val c = Calendar.getInstance(tz).apply {
+                    firstDayOfWeek = Calendar.MONDAY
+                    time = ts.toDate()
+                }
+                if (c.get(Calendar.YEAR) == curYear && c.get(Calendar.WEEK_OF_YEAR) == curWeekYear) {
+                    val dow = c.get(Calendar.DAY_OF_WEEK)
+                    val idx = when (dow) {
+                        Calendar.MONDAY -> 0
+                        Calendar.TUESDAY -> 1
+                        Calendar.WEDNESDAY -> 2
+                        Calendar.THURSDAY -> 3
+                        Calendar.FRIDAY -> 4
+                        Calendar.SATURDAY -> 5
+                        else -> 6
+                    }
+                    sums[idx] += amt
+                    jobCount++
+                }
+            }
+            buckets = labels.mapIndexed { idx, lbl -> EarningsBucket(lbl, sums[idx]) }
+        }
+
+        EarningsPeriod.THIS_MONTH -> {
+            val labels = listOf("1–7", "8–14", "15–21", "22+")
+            val sums = LongArray(4)
+            entries.forEach { (ts, amt) ->
+                val c = Calendar.getInstance(tz).apply { time = ts.toDate() }
+                if (c.get(Calendar.YEAR) == curYear && c.get(Calendar.MONTH) == curMonth) {
+                    val dom = c.get(Calendar.DAY_OF_MONTH)
+                    val idx = when {
+                        dom <= 7 -> 0
+                        dom <= 14 -> 1
+                        dom <= 21 -> 2
+                        else -> 3
+                    }
+                    sums[idx] += amt
+                    jobCount++
+                }
+            }
+            buckets = labels.mapIndexed { idx, lbl -> EarningsBucket(lbl, sums[idx]) }
+        }
+
+        EarningsPeriod.ALL_TIME -> {
+            val monthNames = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+            val keys = mutableListOf<Pair<Int, Int>>()
+            val labels = mutableListOf<String>()
+            for (offset in 5 downTo 0) {
+                val c = Calendar.getInstance(tz).apply {
+                    set(Calendar.DAY_OF_MONTH, 1)
+                    add(Calendar.MONTH, -offset)
+                }
+                val y = c.get(Calendar.YEAR)
+                val m = c.get(Calendar.MONTH)
+                keys.add(y to m)
+                labels.add(monthNames[m])
+            }
+            val sums = LongArray(6)
+            entries.forEach { (ts, amt) ->
+                val c = Calendar.getInstance(tz).apply { time = ts.toDate() }
+                val key = c.get(Calendar.YEAR) to c.get(Calendar.MONTH)
+                val idx = keys.indexOf(key)
+                if (idx >= 0) {
+                    sums[idx] += amt
+                }
+                jobCount++
+            }
+            buckets = labels.mapIndexed { idx, lbl -> EarningsBucket(lbl, sums[idx]) }
+        }
+    }
+
+    val totalPkr = if (period == EarningsPeriod.ALL_TIME) {
+        entries.sumOf { it.second }
+    } else {
+        buckets.sumOf { it.amountPkr }
+    }
+    val peakPkr = buckets.maxOfOrNull { it.amountPkr } ?: 0L
+    val nonZero = buckets.count { it.amountPkr > 0L }.coerceAtLeast(1)
+    val avgPkr = if (buckets.any { it.amountPkr > 0L }) buckets.sumOf { it.amountPkr } / nonZero else 0L
+
+    return EarningsAnalyticsData(
+        buckets = buckets,
+        totalPkr = totalPkr,
+        peakPkr = peakPkr,
+        avgPkr = avgPkr,
+        jobCount = jobCount
+    )
 }

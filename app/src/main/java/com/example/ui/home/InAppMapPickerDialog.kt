@@ -10,6 +10,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -21,27 +22,37 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -68,8 +79,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -78,6 +91,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.core.AppLanguage
+import com.example.core.GpsLocationMatch
 import com.example.core.LocationHelper
 import com.example.core.MadadStrings
 import com.example.ui.theme.BrandPrimary
@@ -141,7 +155,7 @@ private object OsmTileCache {
                     requestMethod = "GET"
                     connectTimeout = 4500
                     readTimeout = 6000
-                    setRequestProperty("User-Agent", "MADAD-Pakistan-App/1.0 (https://madad.pk)")
+                    setRequestProperty("User-Agent", "TrustService-Pakistan-App/1.0 (https://trustservice.pk)")
                 }
                 try {
                     if (conn.responseCode == HttpURLConnection.HTTP_OK) {
@@ -193,6 +207,7 @@ fun InAppMapPickerDialog(
     initialLat: Double,
     initialLng: Double,
     initialZoom: Int = 13,
+    initialSearchQuery: String = "",
     onDismiss: () -> Unit,
     onConfirmLocation: (
         areaId: String,
@@ -203,6 +218,7 @@ fun InAppMapPickerDialog(
     ) -> Unit
 ) {
     val context = LocalContext.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
 
     var centerLat by remember { mutableDoubleStateOf(initialLat.coerceIn(PAK_MIN_LAT, PAK_MAX_LAT)) }
@@ -217,11 +233,38 @@ fun InAppMapPickerDialog(
     var gpsBusy by remember { mutableStateOf(false) }
     var gpsError by remember { mutableStateOf<String?>(null) }
 
+    var mapSearchQuery by remember(initialSearchQuery) { mutableStateOf(initialSearchQuery) }
+    var searchResults by remember { mutableStateOf<List<GpsLocationMatch>>(emptyList()) }
+    var isSearchingLocation by remember { mutableStateOf(false) }
+    var showSearchSuggestions by remember(initialSearchQuery) { mutableStateOf(initialSearchQuery.isNotBlank()) }
+
     val loadedTiles = remember { mutableStateMapOf<String, ImageBitmap>() }
     val requestedTileKeys = remember { mutableSetOf<String>() }
 
     val nearestMatch = remember(centerLat, centerLng) {
         LocationHelper.findNearestPakistanArea(centerLat, centerLng)
+    }
+
+    fun jumpToSearchMatch(match: GpsLocationMatch) {
+        centerLat = match.latitude.coerceIn(PAK_MIN_LAT, PAK_MAX_LAT)
+        centerLng = match.longitude.coerceIn(PAK_MIN_LNG, PAK_MAX_LNG)
+        zoom = 14
+        resolvedAddress = match.resolvedAddress
+        showSearchSuggestions = false
+        keyboardController?.hide()
+    }
+
+    LaunchedEffect(mapSearchQuery, showSearchSuggestions) {
+        val clean = mapSearchQuery.trim()
+        if (!showSearchSuggestions || clean.length < 2) {
+            searchResults = emptyList()
+            isSearchingLocation = false
+            return@LaunchedEffect
+        }
+        isSearchingLocation = true
+        delay(320)
+        searchResults = LocationHelper.forwardGeocodePakistan(context, clean)
+        isSearchingLocation = false
     }
 
     // Debounced real reverse-geocoding for the exact pin coordinates inside the app
@@ -515,6 +558,139 @@ fun InAppMapPickerDialog(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                    }
+                }
+
+                // Live Search City / Sector / Area in Pakistan
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = mapSearchQuery,
+                            onValueChange = {
+                                mapSearchQuery = it
+                                showSearchSuggestions = it.trim().length >= 2
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(22.dp),
+                            leadingIcon = {
+                                Icon(Icons.Outlined.Search, contentDescription = null)
+                            },
+                            trailingIcon = {
+                                if (isSearchingLocation) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                } else if (mapSearchQuery.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = {
+                                            mapSearchQuery = ""
+                                            searchResults = emptyList()
+                                            showSearchSuggestions = false
+                                        }
+                                    ) {
+                                        Icon(Icons.Outlined.Close, contentDescription = MadadStrings.clearSearchDesc.get(lang))
+                                    }
+                                }
+                            },
+                            placeholder = {
+                                Text(
+                                    text = MadadStrings.mapSearchPlaceholder.get(lang),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    val first = searchResults.firstOrNull()
+                                    if (first != null) {
+                                        jumpToSearchMatch(first)
+                                    } else if (mapSearchQuery.trim().length >= 2) {
+                                        scope.launch {
+                                            isSearchingLocation = true
+                                            val matches = LocationHelper.forwardGeocodePakistan(context, mapSearchQuery)
+                                            isSearchingLocation = false
+                                            searchResults = matches
+                                            matches.firstOrNull()?.let { jumpToSearchMatch(it) }
+                                        }
+                                    }
+                                }
+                            ),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                focusedBorderColor = BrandPrimary,
+                                unfocusedBorderColor = Color.Transparent
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("map_picker_search_input")
+                        )
+
+                        if (showSearchSuggestions && (searchResults.isNotEmpty() || (!isSearchingLocation && mapSearchQuery.trim().length >= 2))) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                            if (searchResults.isEmpty()) {
+                                Text(
+                                    text = MadadStrings.noMatchingLocationsLabel.get(lang),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                )
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 176.dp)
+                                ) {
+                                    items(searchResults, key = { "${it.areaId}_${it.resolvedAddress}" }) { match ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .minimumInteractiveComponentSize()
+                                                .clickable { jumpToSearchMatch(match) }
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.LocationOn,
+                                                contentDescription = null,
+                                                tint = BrandPrimary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = match.resolvedAddress,
+                                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                val nearestSubtitle = if (lang == AppLanguage.UR) {
+                                                    "${match.areaNameUr} • ${LocationHelper.cityDisplayName(match.city, lang)}"
+                                                } else {
+                                                    "${match.areaNameEn} • ${LocationHelper.cityDisplayName(match.city, lang)}"
+                                                }
+                                                Text(
+                                                    text = nearestSubtitle,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

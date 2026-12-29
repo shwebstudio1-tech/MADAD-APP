@@ -23,12 +23,17 @@ import com.example.data.model.BookingMessageType
 import com.example.data.model.BookingStatus
 import com.example.data.model.Complaint
 import com.example.data.model.ComplaintStatus
+import com.example.data.model.DirectChatThread
+import com.example.data.model.EscrowConfig
+import com.example.data.model.EscrowStatus
 import com.example.data.model.LinkedDevice
 import com.example.data.model.MardanArea
 import com.example.data.model.MediaPurpose
 import com.example.data.model.PaymentMethod
+import com.example.data.model.PaymentRecord
 import com.example.data.model.ProviderProfile
 import com.example.data.model.ProviderService
+import com.example.data.model.ProviderWallet
 import com.example.data.model.Review
 import com.example.data.model.SecurityAuditLog
 import com.example.data.model.ServiceCategory
@@ -65,8 +70,10 @@ data class DiscoveryFilters(
 class FoundationViewModel(
     private val repository: MarketplaceRepository,
     private val prefsStore: AppPreferencesStore,
-    private val currentUserId: String
+    private val currentUserId: String = ""
 ) : ViewModel() {
+
+    val isGuest: Boolean get() = currentUserId.isBlank()
 
     private val _isAdmin = MutableStateFlow(false)
     val isAdmin: StateFlow<Boolean> = _isAdmin.asStateFlow()
@@ -121,19 +128,26 @@ class FoundationViewModel(
             initialValue = AppPreferences()
         )
 
-    val userProfileState: StateFlow<UiState<UserProfile?>> = repository.observeUserProfile(currentUserId)
-        .map<UserProfile?, UiState<UserProfile?>> { UiState.Success(it) }
-        .catch { error -> emit(unwrapFirestoreError(error, "Failed to load user profile")) }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
-        )
+    val userProfileState: StateFlow<UiState<UserProfile?>> = (
+        if (currentUserId.isBlank()) {
+            flowOf<UiState<UserProfile?>>(UiState.Success(null))
+        } else {
+            repository.observeUserProfile(currentUserId)
+                .map<UserProfile?, UiState<UserProfile?>> { UiState.Success(it) }
+                .catch { error -> emit(unwrapFirestoreError(error, "Failed to load user profile")) }
+        }
+    ).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = if (currentUserId.isBlank()) UiState.Success(null) else UiState.Loading
+    )
 
     val categoriesState: StateFlow<UiState<List<ServiceCategory>>> = repository.observeCategories()
         .map<List<ServiceCategory>, UiState<List<ServiceCategory>>> { list ->
-            val resolved = list.filter { it.active }.ifEmpty { DEFAULT_MARDAN_CATEGORIES }
-            UiState.Success(resolved)
+            val activeRemote = list.filter { it.active }
+            val remoteIds = activeRemote.map { it.id }.toSet()
+            val merged = activeRemote + DEFAULT_MARDAN_CATEGORIES.filter { it.id !in remoteIds }
+            UiState.Success(merged.sortedBy { it.sortOrder })
         }
         .catch { error -> emit(unwrapFirestoreError(error, "Failed to load categories")) }
         .stateIn(
@@ -165,87 +179,173 @@ class FoundationViewModel(
             initialValue = UiState.Loading
         )
 
-    val customerBookingsState: StateFlow<UiState<List<Booking>>> = repository.observeCustomerBookings(currentUserId)
-        .map<List<Booking>, UiState<List<Booking>>> { UiState.Success(it) }
-        .catch { error -> emit(unwrapFirestoreError(error, "Failed to load bookings")) }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
-        )
+    val customerBookingsState: StateFlow<UiState<List<Booking>>> = (
+        if (currentUserId.isBlank()) {
+            flowOf<UiState<List<Booking>>>(UiState.Success(emptyList()))
+        } else {
+            repository.observeCustomerBookings(currentUserId)
+                .map<List<Booking>, UiState<List<Booking>>> { UiState.Success(it) }
+                .catch { error -> emit(unwrapFirestoreError(error, "Failed to load bookings")) }
+        }
+    ).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = if (currentUserId.isBlank()) UiState.Success(emptyList()) else UiState.Loading
+    )
 
-    val notificationsState: StateFlow<UiState<List<AppNotification>>> = repository.observeUserNotifications(currentUserId)
-        .map<List<AppNotification>, UiState<List<AppNotification>>> { UiState.Success(it) }
-        .catch { error -> emit(unwrapFirestoreError(error, "Failed to load notifications")) }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
-        )
+    val notificationsState: StateFlow<UiState<List<AppNotification>>> = (
+        if (currentUserId.isBlank()) {
+            flowOf<UiState<List<AppNotification>>>(UiState.Success(emptyList()))
+        } else {
+            repository.observeUserNotifications(currentUserId)
+                .map<List<AppNotification>, UiState<List<AppNotification>>> { UiState.Success(it) }
+                .catch { error -> emit(unwrapFirestoreError(error, "Failed to load notifications")) }
+        }
+    ).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = if (currentUserId.isBlank()) UiState.Success(emptyList()) else UiState.Loading
+    )
 
-    val myProviderState: StateFlow<UiState<ProviderProfile?>> = repository.observeProviderProfile(currentUserId)
-        .map<ProviderProfile?, UiState<ProviderProfile?>> { UiState.Success(it) }
-        .catch { error -> emit(unwrapFirestoreError(error, "Failed to load provider profile")) }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
-        )
+    val directChatsState: StateFlow<UiState<List<DirectChatThread>>> = (
+        if (currentUserId.isBlank()) {
+            flowOf<UiState<List<DirectChatThread>>>(UiState.Success(emptyList()))
+        } else {
+            repository.observeDirectChats(currentUserId)
+                .map<List<DirectChatThread>, UiState<List<DirectChatThread>>> { UiState.Success(it) }
+                .catch { error -> emit(unwrapFirestoreError(error, "Failed to load direct messages")) }
+        }
+    ).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = if (currentUserId.isBlank()) UiState.Success(emptyList()) else UiState.Loading
+    )
 
-    val myServicesState: StateFlow<UiState<List<ProviderService>>> =
-        repository.observeProviderServices(currentUserId, includeInactive = true)
-            .map<List<ProviderService>, UiState<List<ProviderService>>> { UiState.Success(it) }
-            .catch { error -> emit(unwrapFirestoreError(error, "Failed to load provider services")) }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-                initialValue = UiState.Loading
-            )
+    val myProviderState: StateFlow<UiState<ProviderProfile?>> = (
+        if (currentUserId.isBlank()) {
+            flowOf<UiState<ProviderProfile?>>(UiState.Success(null))
+        } else {
+            repository.observeProviderProfile(currentUserId)
+                .map<ProviderProfile?, UiState<ProviderProfile?>> { UiState.Success(it) }
+                .catch { error -> emit(unwrapFirestoreError(error, "Failed to load provider profile")) }
+        }
+    ).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = if (currentUserId.isBlank()) UiState.Success(null) else UiState.Loading
+    )
 
-    val providerBookingsState: StateFlow<UiState<List<Booking>>> = repository.observeProviderBookings(currentUserId)
-        .map<List<Booking>, UiState<List<Booking>>> { UiState.Success(it) }
-        .catch { error -> emit(unwrapFirestoreError(error, "Failed to load provider bookings")) }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
-        )
+    val myServicesState: StateFlow<UiState<List<ProviderService>>> = (
+        if (currentUserId.isBlank()) {
+            flowOf<UiState<List<ProviderService>>>(UiState.Success(emptyList()))
+        } else {
+            repository.observeProviderServices(currentUserId, includeInactive = true)
+                .map<List<ProviderService>, UiState<List<ProviderService>>> { UiState.Success(it) }
+                .catch { error -> emit(unwrapFirestoreError(error, "Failed to load provider services")) }
+        }
+    ).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = if (currentUserId.isBlank()) UiState.Success(emptyList()) else UiState.Loading
+    )
 
-    val withdrawalsState: StateFlow<UiState<List<WithdrawalRequest>>> = repository.observeProviderWithdrawals(currentUserId)
-        .map<List<WithdrawalRequest>, UiState<List<WithdrawalRequest>>> { UiState.Success(it) }
-        .catch { error -> emit(unwrapFirestoreError(error, "Failed to load withdrawals")) }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
-        )
+    val providerBookingsState: StateFlow<UiState<List<Booking>>> = (
+        if (currentUserId.isBlank()) {
+            flowOf<UiState<List<Booking>>>(UiState.Success(emptyList()))
+        } else {
+            repository.observeProviderBookings(currentUserId)
+                .map<List<Booking>, UiState<List<Booking>>> { UiState.Success(it) }
+                .catch { error -> emit(unwrapFirestoreError(error, "Failed to load provider bookings")) }
+        }
+    ).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = if (currentUserId.isBlank()) UiState.Success(emptyList()) else UiState.Loading
+    )
 
-    val linkedDevicesState: StateFlow<UiState<List<LinkedDevice>>> = repository.observeLinkedDevices(currentUserId)
-        .map<List<LinkedDevice>, UiState<List<LinkedDevice>>> { UiState.Success(it) }
-        .catch { error -> emit(unwrapFirestoreError(error, "Failed to load linked devices")) }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
-        )
+    val providerWalletState: StateFlow<UiState<ProviderWallet?>> = (
+        if (currentUserId.isBlank()) {
+            flowOf<UiState<ProviderWallet?>>(UiState.Success(null))
+        } else {
+            repository.observeProviderWallet(currentUserId)
+                .map<ProviderWallet?, UiState<ProviderWallet?>> { UiState.Success(it) }
+                .catch { error -> emit(unwrapFirestoreError(error, "Failed to load wallet balance")) }
+        }
+    ).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = if (currentUserId.isBlank()) UiState.Success(null) else UiState.Loading
+    )
 
-    val securityAuditLogsState: StateFlow<UiState<List<SecurityAuditLog>>> = repository.observeSecurityAuditLogs(currentUserId)
-        .map<List<SecurityAuditLog>, UiState<List<SecurityAuditLog>>> { UiState.Success(it) }
-        .catch { error -> emit(unwrapFirestoreError(error, "Failed to load security activity")) }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
-        )
+    val providerPaymentRecordsState: StateFlow<UiState<List<PaymentRecord>>> = (
+        if (currentUserId.isBlank()) {
+            flowOf<UiState<List<PaymentRecord>>>(UiState.Success(emptyList()))
+        } else {
+            repository.observePaymentRecordsForProvider(currentUserId)
+                .map<List<PaymentRecord>, UiState<List<PaymentRecord>>> { UiState.Success(it) }
+                .catch { error -> emit(unwrapFirestoreError(error, "Failed to load payment records")) }
+        }
+    ).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = if (currentUserId.isBlank()) UiState.Success(emptyList()) else UiState.Loading
+    )
 
-    val userComplaintsState: StateFlow<UiState<List<Complaint>>> = repository.observeUserComplaints(currentUserId)
-        .map<List<Complaint>, UiState<List<Complaint>>> { UiState.Success(it) }
-        .catch { error -> emit(unwrapFirestoreError(error, "Failed to load support tickets")) }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
-        )
+    val withdrawalsState: StateFlow<UiState<List<WithdrawalRequest>>> = (
+        if (currentUserId.isBlank()) {
+            flowOf<UiState<List<WithdrawalRequest>>>(UiState.Success(emptyList()))
+        } else {
+            repository.observeProviderWithdrawals(currentUserId)
+                .map<List<WithdrawalRequest>, UiState<List<WithdrawalRequest>>> { UiState.Success(it) }
+                .catch { error -> emit(unwrapFirestoreError(error, "Failed to load withdrawals")) }
+        }
+    ).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = if (currentUserId.isBlank()) UiState.Success(emptyList()) else UiState.Loading
+    )
+
+    val linkedDevicesState: StateFlow<UiState<List<LinkedDevice>>> = (
+        if (currentUserId.isBlank()) {
+            flowOf<UiState<List<LinkedDevice>>>(UiState.Success(emptyList()))
+        } else {
+            repository.observeLinkedDevices(currentUserId)
+                .map<List<LinkedDevice>, UiState<List<LinkedDevice>>> { UiState.Success(it) }
+                .catch { error -> emit(unwrapFirestoreError(error, "Failed to load linked devices")) }
+        }
+    ).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = if (currentUserId.isBlank()) UiState.Success(emptyList()) else UiState.Loading
+    )
+
+    val securityAuditLogsState: StateFlow<UiState<List<SecurityAuditLog>>> = (
+        if (currentUserId.isBlank()) {
+            flowOf<UiState<List<SecurityAuditLog>>>(UiState.Success(emptyList()))
+        } else {
+            repository.observeSecurityAuditLogs(currentUserId)
+                .map<List<SecurityAuditLog>, UiState<List<SecurityAuditLog>>> { UiState.Success(it) }
+                .catch { error -> emit(unwrapFirestoreError(error, "Failed to load security activity")) }
+        }
+    ).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = if (currentUserId.isBlank()) UiState.Success(emptyList()) else UiState.Loading
+    )
+
+    val userComplaintsState: StateFlow<UiState<List<Complaint>>> = (
+        if (currentUserId.isBlank()) {
+            flowOf<UiState<List<Complaint>>>(UiState.Success(emptyList()))
+        } else {
+            repository.observeUserComplaints(currentUserId)
+                .map<List<Complaint>, UiState<List<Complaint>>> { UiState.Success(it) }
+                .catch { error -> emit(unwrapFirestoreError(error, "Failed to load support tickets")) }
+        }
+    ).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = if (currentUserId.isBlank()) UiState.Success(emptyList()) else UiState.Loading
+    )
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val adminProvidersState: StateFlow<UiState<List<ProviderProfile>>> = isAdmin.flatMapLatest { admin ->
@@ -297,25 +397,27 @@ class FoundationViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
 
     init {
-        viewModelScope.launch {
-            _isAdmin.value = repository.checkIsAdmin()
-            val prefs = prefsStore.preferences.first()
-            repository.ensureUserProfile(
-                preferredLang = prefs.language.code,
-                selectedAreaId = prefs.selectedAreaId.takeIf { it.isNotBlank() }
-            )
-            if (prefs.pendingPhoneE164.isNotBlank()) {
-                repository.updateUserPreferences(phoneE164 = prefs.pendingPhoneE164)
-                prefsStore.setPendingPhoneE164("")
+        if (currentUserId.isNotBlank()) {
+            viewModelScope.launch {
+                _isAdmin.value = repository.checkIsAdmin()
+                val prefs = prefsStore.preferences.first()
+                repository.ensureUserProfile(
+                    preferredLang = prefs.language.code,
+                    selectedAreaId = prefs.selectedAreaId.takeIf { it.isNotBlank() }
+                )
+                if (prefs.pendingPhoneE164.isNotBlank()) {
+                    repository.updateUserPreferences(phoneE164 = prefs.pendingPhoneE164)
+                    prefsStore.setPendingPhoneE164("")
+                }
+                repository.seedMardanPilotDefaultsIfAdmin()
+                val deviceModel = "${Build.MANUFACTURER.orEmpty()} ${Build.MODEL.orEmpty()}".trim()
+                    .ifBlank { "Android Mobile" }
+                repository.ensurePrimaryMobileDevice(
+                    deviceName = deviceModel,
+                    userAgent = "Trust Service Android ${Build.VERSION.RELEASE ?: ""}".trim(),
+                    location = "Pakistan"
+                )
             }
-            repository.seedMardanPilotDefaultsIfAdmin()
-            val deviceModel = "${Build.MANUFACTURER.orEmpty()} ${Build.MODEL.orEmpty()}".trim()
-                .ifBlank { "Android Mobile" }
-            repository.ensurePrimaryMobileDevice(
-                deviceName = deviceModel,
-                userAgent = "MADAD Android ${Build.VERSION.RELEASE ?: ""}".trim(),
-                location = "Pakistan"
-            )
         }
     }
 
@@ -341,20 +443,32 @@ class FoundationViewModel(
     fun selectArea(areaId: String) {
         viewModelScope.launch {
             prefsStore.setSelectedAreaId(areaId)
-            repository.updateUserPreferences(selectedAreaId = areaId)
+            if (currentUserId.isNotBlank()) {
+                repository.updateUserPreferences(selectedAreaId = areaId)
+            }
         }
     }
 
     fun toggleLanguage() {
-        val next = if (preferences.value.language == AppLanguage.EN) AppLanguage.UR else AppLanguage.EN
+        val next = when (preferences.value.language) {
+            AppLanguage.EN -> AppLanguage.UR
+            AppLanguage.UR -> AppLanguage.EN
+            AppLanguage.PS -> AppLanguage.EN
+        }
         setLanguage(next)
     }
 
     fun setLanguage(language: AppLanguage) {
         viewModelScope.launch {
             prefsStore.setLanguage(language)
-            val firestoreLang = if (language == AppLanguage.EN) "en" else "ur"
-            repository.updateUserPreferences(preferredLang = firestoreLang)
+            if (currentUserId.isNotBlank()) {
+                val firestoreLang = when (language) {
+                    AppLanguage.EN -> "en"
+                    AppLanguage.UR -> "ur"
+                    AppLanguage.PS -> "ps"
+                }
+                repository.updateUserPreferences(preferredLang = firestoreLang)
+            }
         }
     }
 
@@ -397,7 +511,9 @@ class FoundationViewModel(
     fun resetAppSettings() {
         viewModelScope.launch {
             prefsStore.resetAppSettings()
-            repository.updateUserPreferences(preferredLang = "en")
+            if (currentUserId.isNotBlank()) {
+                repository.updateUserPreferences(preferredLang = "en")
+            }
         }
     }
 
@@ -449,13 +565,14 @@ class FoundationViewModel(
                 prefsStore.setSelectedAreaId(areaId)
             }
             prefsStore.setLastGpsLocation(lat, lng, address)
-            if (areaId.isNotBlank()) {
+            if (areaId.isNotBlank() && currentUserId.isNotBlank()) {
                 repository.updateUserPreferences(selectedAreaId = areaId)
             }
         }
     }
 
     fun syncCurrentFcmToken() {
+        if (currentUserId.isBlank()) return
         viewModelScope.launch {
             repository.syncCurrentFcmToken()
         }
@@ -594,7 +711,7 @@ class FoundationViewModel(
         viewModelScope.launch {
             _chatSendBusy.value = true
             val senderName = (userProfileState.value as? UiState.Success)?.data?.displayName
-                ?.takeIf { it.isNotBlank() } ?: "MADAD User"
+                ?.takeIf { it.isNotBlank() } ?: "Trust Service User"
             val res = repository.sendBookingMessage(
                 booking = booking,
                 senderName = senderName,
@@ -605,6 +722,59 @@ class FoundationViewModel(
             _chatSendBusy.value = false
             res.onFailure { err ->
                 onError(err.message ?: "Unable to send message")
+            }
+        }
+    }
+
+    fun loadDirectChat(chatId: String, customerId: String, providerId: String) {
+        chatMessagesJob?.cancel()
+        _chatMessagesState.value = UiState.Loading
+        chatMessagesJob = viewModelScope.launch {
+            repository.observeDirectChatMessages(chatId, customerId, providerId)
+                .catch { error ->
+                    _chatMessagesState.value = unwrapFirestoreError(error, "Failed to load direct messages")
+                }
+                .collect { messages ->
+                    _chatMessagesState.value = UiState.Success(messages)
+                }
+        }
+    }
+
+    fun sendDirectChatMessage(
+        chatId: String,
+        customerId: String,
+        providerId: String,
+        customerName: String,
+        providerName: String,
+        providerPhone: String?,
+        serviceTitle: String,
+        text: String,
+        messageType: BookingMessageType = BookingMessageType.TEXT,
+        locationLabel: String? = null,
+        onError: (String) -> Unit = {}
+    ) {
+        val cleanText = text.trim()
+        if (cleanText.isEmpty()) return
+        viewModelScope.launch {
+            _chatSendBusy.value = true
+            val senderName = (userProfileState.value as? UiState.Success)?.data?.displayName
+                ?.takeIf { it.isNotBlank() } ?: "Trust Service User"
+            val res = repository.sendDirectChatMessage(
+                chatId = chatId,
+                customerId = customerId,
+                providerId = providerId,
+                customerName = customerName,
+                providerName = providerName,
+                providerPhone = providerPhone,
+                serviceTitle = serviceTitle,
+                senderName = senderName,
+                text = cleanText,
+                messageType = messageType,
+                locationLabel = locationLabel
+            )
+            _chatSendBusy.value = false
+            res.onFailure { err ->
+                onError(err.message ?: "Unable to send direct message")
             }
         }
     }
@@ -627,6 +797,36 @@ class FoundationViewModel(
         }
     }
 
+    fun releaseEscrowByBuyer(
+        booking: Booking,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.releaseEscrowByBuyer(booking)
+            onResult(res)
+        }
+    }
+
+    fun startJazzCashCheckout(
+        bookingId: String,
+        onCheckoutUrl: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            _bookingSubmitBusy.value = true
+            _bookingSubmitError.value = null
+            val res = repository.initiateJazzCashCheckout(bookingId)
+            _bookingSubmitBusy.value = false
+            res.onSuccess { url ->
+                onCheckoutUrl(url)
+            }.onFailure { err ->
+                val msg = err.message ?: "Unable to open JazzCash checkout."
+                _bookingSubmitError.value = msg
+                onError(msg)
+            }
+        }
+    }
+
     fun submitBookingReview(
         booking: Booking,
         rating: Long,
@@ -641,6 +841,24 @@ class FoundationViewModel(
 
     fun clearProviderActionError() {
         _providerActionError.value = null
+    }
+
+    suspend fun createCustomCategory(
+        nameEn: String,
+        nameUr: String = "",
+        iconKey: String = "work"
+    ): Result<ServiceCategory> {
+        _providerActionError.value = null
+        return repository.createCustomCategory(nameEn, nameUr, iconKey)
+    }
+
+    suspend fun createCustomArea(
+        city: String,
+        nameEn: String,
+        nameUr: String = ""
+    ): Result<MardanArea> {
+        _providerActionError.value = null
+        return repository.createCustomArea(city, nameEn, nameUr)
     }
 
     fun saveProviderRegistration(
@@ -670,6 +888,13 @@ class FoundationViewModel(
         onSubmitted: () -> Unit
     ) {
         viewModelScope.launch {
+            val currentStatus = VerificationStatus.fromRaw(
+                (myProviderState.value as? UiState.Success)?.data?.verificationStatus
+            )
+            if (currentStatus == VerificationStatus.PENDING || currentStatus == VerificationStatus.VERIFIED) {
+                _providerActionError.value = "Your CNIC and verification documents are already submitted and waiting for approval."
+                return@launch
+            }
             _providerActionError.value = null
             _providerActionBusy.value = true
 
@@ -757,19 +982,26 @@ class FoundationViewModel(
         booking: Booking,
         newStatus: BookingStatus,
         note: String,
-        proposedAtText: String? = null
+        proposedAtText: String? = null,
+        finalAmountPkr: Long? = null,
+        onDone: (Result<Unit>) -> Unit = {}
     ) {
+        if (_providerActionBusy.value) return
         viewModelScope.launch {
             _providerActionError.value = null
+            _providerActionBusy.value = true
             val res = repository.transitionBookingStatus(
                 booking = booking,
                 newStatus = newStatus,
                 note = note,
-                proposedAtText = proposedAtText
+                proposedAtText = proposedAtText,
+                finalAmountPkr = finalAmountPkr
             )
+            _providerActionBusy.value = false
             res.onFailure { err ->
                 _providerActionError.value = err.message ?: "Failed to update booking"
             }
+            onDone(res)
         }
     }
 
@@ -783,27 +1015,42 @@ class FoundationViewModel(
         payoutHolderTitle: String = "",
         onSubmitted: () -> Unit
     ) {
+        if (_providerActionBusy.value) return
         viewModelScope.launch {
+            if (currentUserId.isBlank()) {
+                _providerActionError.value = "Please sign in first."
+                return@launch
+            }
+            if (amountPkr < EscrowConfig.MIN_WITHDRAWAL_PKR) {
+                _providerActionError.value = "Minimum withdrawal amount is PKR ${EscrowConfig.MIN_WITHDRAWAL_PKR}."
+                return@launch
+            }
+            val serverAvail = (providerWalletState.value as? UiState.Success)?.data?.availableBalancePkr ?: 0L
+            if (amountPkr > serverAvail) {
+                _providerActionError.value = "Insufficient available balance (PKR $serverAvail)."
+                return@launch
+            }
+            val providerName = (myProviderState.value as? UiState.Success)?.data?.displayName
+                ?: (userProfileState.value as? UiState.Success)?.data?.displayName
+                ?: "Provider"
             _providerActionError.value = null
             _providerActionBusy.value = true
             val request = WithdrawalRequest(
                 providerId = currentUserId,
+                providerName = providerName,
                 amountPkr = amountPkr,
-                feePkr = feePkr,
-                netAmountPkr = (amountPkr - feePkr).coerceAtLeast(1L),
-                method = method.value,
-                accountLabel = accountLabel.trim(),
+                feePkr = 0L,
+                netAmountPkr = amountPkr,
+                method = if (method == WithdrawalMethod.EASYPAISA) WithdrawalMethod.EASYPAISA.value else WithdrawalMethod.JAZZCASH.value,
+                accountLabel = accountLabel.trim().take(80),
                 status = WithdrawalStatus.PENDING.value
             )
             val res = repository.requestWithdrawal(request)
             _providerActionBusy.value = false
             res.onSuccess {
-                if (payoutAccountRaw.isNotBlank()) {
-                    prefsStore.setSavedPayoutDefaults(method.value, payoutAccountRaw, payoutBankName, payoutHolderTitle)
-                }
                 onSubmitted()
             }.onFailure { err ->
-                _providerActionError.value = err.message ?: "Failed to submit withdrawal request"
+                _providerActionError.value = err.message ?: "Unable to submit withdrawal request."
             }
         }
     }
@@ -842,13 +1089,23 @@ class FoundationViewModel(
         paymentChannel: String? = null,
         paymentReference: String? = null,
         receiptUri: Uri? = null,
+        idempotencyKey: String? = null,
         onCreated: (bookingId: String) -> Unit
     ) {
+        if (_bookingSubmitBusy.value) return
         viewModelScope.launch {
+            if (currentUserId.isBlank()) {
+                _bookingSubmitError.value = "Please sign in first to confirm your booking."
+                return@launch
+            }
             _bookingSubmitError.value = null
             val trimmedIssue = issueDescription.trim()
             if (trimmedIssue.length < 3) {
                 _bookingSubmitError.value = "Please enter at least 3 characters describing your work."
+                return@launch
+            }
+            if (serviceId.isBlank() || areaId.isBlank()) {
+                _bookingSubmitError.value = "Please select a valid service and area before confirming."
                 return@launch
             }
             val providerUid = provider.userId.ifBlank { provider.id }
@@ -856,50 +1113,52 @@ class FoundationViewModel(
                 _bookingSubmitError.value = "You cannot book your own provider profile."
                 return@launch
             }
-            _bookingSubmitBusy.value = true
-            var uploadedReceiptMediaId: String? = null
-            if (receiptUri != null && context != null) {
-                val receiptRes = compressAndUploadMedia(
-                    context = context,
-                    uri = receiptUri,
-                    purpose = MediaPurpose.RECEIPT,
-                    recipientId = providerUid
-                )
-                if (receiptRes.isFailure) {
-                    _bookingSubmitBusy.value = false
-                    _bookingSubmitError.value = receiptRes.exceptionOrNull()?.message ?: "Failed to upload payment receipt"
+            val isEscrow = paymentMethod == PaymentMethod.JAZZCASH_ESCROW
+            if (isEscrow) {
+                if (estimatedPricePkr <= 0L) {
+                    _bookingSubmitError.value = "Please enter a valid PKR escrow amount."
                     return@launch
                 }
-                uploadedReceiptMediaId = receiptRes.getOrNull()
+                if (!EscrowConfig.isBackendConfigured()) {
+                    _bookingSubmitError.value =
+                        "JazzCash merchant checkout is awaiting backend credentials setup in Firebase Secret Manager. Please choose Cash on Visit for now."
+                    return@launch
+                }
             }
+            _bookingSubmitBusy.value = true
             val profile = (userProfileState.value as? UiState.Success)?.data
-            val customerName = profile?.displayName?.takeIf { it.isNotBlank() } ?: "MADAD Customer"
+            val customerName = profile?.displayName?.takeIf { it.isNotBlank() } ?: "Trust Service Customer"
             val customerPhone = profile?.phoneE164.orEmpty()
             val noteSuffix = buildString {
                 if (paymentOptionLabel.isNotBlank()) append(" [$paymentOptionLabel]")
-                if (!paymentReference.isNullOrBlank()) append(" [TID: ${paymentReference.trim()}]")
             }
             val fullIssue = (trimmedIssue + noteSuffix).take(500)
+            val stableKey = idempotencyKey?.takeIf { it.isNotBlank() }
+                ?: "bk_${System.currentTimeMillis()}_${providerUid.take(8)}"
             val booking = Booking(
+                id = stableKey,
                 customerId = currentUserId,
                 customerName = customerName,
                 customerPhone = customerPhone,
                 providerId = providerUid,
                 providerName = provider.displayName,
-                serviceId = serviceId.ifBlank { "standard_visit" },
+                providerPhone = provider.publicContactPhone(),
+                serviceId = serviceId,
                 serviceTitle = serviceTitle.ifBlank { "Service Visit" },
-                areaId = areaId.ifBlank { "isb_blue_area" },
-                areaLabel = areaLabel.ifBlank { "Pakistan" },
+                areaId = areaId,
+                areaLabel = areaLabel.ifBlank { areaId },
                 addressInstructions = addressInstructions.trim().take(200),
                 issueDescription = fullIssue,
                 paymentMethod = paymentMethod.value,
-                paymentChannel = paymentChannel?.take(32),
-                paymentReference = paymentReference?.trim()?.take(80),
-                paymentReceiptMediaId = uploadedReceiptMediaId,
+                paymentChannel = if (isEscrow) "JAZZCASH_MERCHANT" else paymentChannel?.take(32),
+                paymentReference = null,
+                paymentReceiptMediaId = null,
+                escrowStatus = if (isEscrow) EscrowStatus.INITIATED.value else EscrowStatus.NONE.value,
+                buyerConfirmedCompletion = false,
                 estimatedPricePkr = estimatedPricePkr.coerceAtLeast(0L),
-                preferredAtText = preferredAtText.trim().ifBlank { "Today • 10:00 AM" },
+                preferredAtText = preferredAtText.trim().ifBlank { "To be confirmed" },
                 status = BookingStatus.REQUESTED.value,
-                idempotencyKey = "bk_${System.currentTimeMillis()}_${providerUid.take(8)}"
+                idempotencyKey = stableKey
             )
             val res = repository.createBookingWithEvent(booking)
             _bookingSubmitBusy.value = false
@@ -985,7 +1244,7 @@ class FoundationViewModel(
             }
             _supportSubmitBusy.value = true
             val reporterName = (userProfileState.value as? UiState.Success)?.data?.displayName
-                ?.takeIf { it.isNotBlank() } ?: "MADAD User"
+                ?.takeIf { it.isNotBlank() } ?: "Trust Service User"
             val complaint = Complaint(
                 reporterId = currentUserId,
                 reporterName = reporterName,

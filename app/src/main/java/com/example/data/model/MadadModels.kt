@@ -62,13 +62,50 @@ enum class PriceType(val value: String) {
     }
 }
 
+object EscrowConfig {
+    /**
+     * Public HTTPS base URL of the deployed Firebase Cloud Functions backend
+     * (e.g., "https://asia-south1-<PROJECT_ID>.cloudfunctions.net").
+     * NOT a secret — JazzCash Merchant ID, Password, and Integrity Salt live strictly
+     * inside Firebase Secret Manager on the backend and are NEVER stored in the APK.
+     */
+    const val PAYMENT_BACKEND_BASE_URL = ""
+    const val COMMISSION_PERCENT = 10L
+    const val MIN_WITHDRAWAL_PKR = 500L
+
+    fun isBackendConfigured(): Boolean =
+        PAYMENT_BACKEND_BASE_URL.startsWith("https://") && PAYMENT_BACKEND_BASE_URL.length > 12
+
+    fun calculateCommissionPkr(amountPkr: Long): Long =
+        if (amountPkr <= 0L) 0L else (amountPkr * COMMISSION_PERCENT) / 100L
+
+    fun calculateProviderNetPkr(amountPkr: Long): Long =
+        (amountPkr - calculateCommissionPkr(amountPkr)).coerceAtLeast(0L)
+}
+
 enum class PaymentMethod(val value: String) {
     CASH_ON_DELIVERY("CASH_ON_DELIVERY"),
-    DIRECT_TRANSFER_AGREED("DIRECT_TRANSFER_AGREED");
+    DIRECT_TRANSFER_AGREED("DIRECT_TRANSFER_AGREED"),
+    JAZZCASH_ESCROW("JAZZCASH_ESCROW");
 
     companion object {
         fun fromRaw(raw: String?): PaymentMethod =
             entries.firstOrNull { it.value.equals(raw, ignoreCase = true) } ?: CASH_ON_DELIVERY
+    }
+}
+
+enum class EscrowStatus(val value: String) {
+    NONE("NONE"),
+    INITIATED("INITIATED"),
+    HELD("HELD"),
+    RELEASED("RELEASED"),
+    FAILED("FAILED"),
+    REFUNDED("REFUNDED"),
+    DISPUTED("DISPUTED");
+
+    companion object {
+        fun fromRaw(raw: String?): EscrowStatus =
+            entries.firstOrNull { it.value.equals(raw, ignoreCase = true) } ?: NONE
     }
 }
 
@@ -134,7 +171,7 @@ data class UserProfile(
         put("displayName", displayName.take(60))
         put("email", email?.take(120))
         put("phoneE164", phoneE164?.take(20))
-        put("preferredLang", if (preferredLang == "ur") "ur" else "en")
+        put("preferredLang", if (preferredLang in listOf("en", "ur", "ps")) preferredLang else "en")
         put("selectedAreaId", selectedAreaId?.take(64))
         put("activeRole", activeRole)
         put("providerEnabled", providerEnabled)
@@ -153,22 +190,33 @@ data class ServiceCategory(
     val slug: String = "",
     val nameEn: String = "",
     val nameUr: String = "",
+    val namePs: String? = null,
     val iconKey: String = "",
     val sortOrder: Long = 0L,
     val active: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
-    fun toCreateMap(): Map<String, Any> = mapOf(
-        "slug" to slug.take(40),
-        "nameEn" to nameEn.take(60),
-        "nameUr" to nameUr.take(60),
-        "iconKey" to iconKey.take(40),
-        "sortOrder" to sortOrder,
-        "active" to active,
-        "createdAt" to FieldValue.serverTimestamp(),
-        "updatedAt" to FieldValue.serverTimestamp()
-    )
+    fun localizedName(isUrdu: Boolean, isPashto: Boolean = false): String = when {
+        isPashto && !namePs.isNullOrBlank() -> namePs
+        isUrdu || isPashto -> nameUr.ifBlank { nameEn }
+        else -> nameEn
+    }
+
+    fun localizedName(lang: com.example.core.AppLanguage): String =
+        localizedName(isUrdu = lang == com.example.core.AppLanguage.UR, isPashto = lang == com.example.core.AppLanguage.PS)
+
+    fun toCreateMap(): Map<String, Any> = buildMap<String, Any?> {
+        put("slug", slug.take(40))
+        put("nameEn", nameEn.take(60))
+        put("nameUr", nameUr.take(60))
+        put("namePs", namePs?.takeIf { it.isNotBlank() }?.take(60))
+        put("iconKey", iconKey.take(40))
+        put("sortOrder", sortOrder)
+        put("active", active)
+        put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }.filterValues { it != null } as Map<String, Any>
 }
 
 @Keep
@@ -178,20 +226,39 @@ data class MardanArea(
     val city: String = "Mardan",
     val nameEn: String = "",
     val nameUr: String = "",
+    val namePs: String? = null,
+    val areaName: String? = null,
     val sortOrder: Long = 0L,
     val active: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
-    fun toCreateMap(): Map<String, Any> = mapOf(
-        "city" to city.take(40),
-        "nameEn" to nameEn.take(80),
-        "nameUr" to nameUr.take(80),
-        "sortOrder" to sortOrder,
-        "active" to active,
-        "createdAt" to FieldValue.serverTimestamp(),
-        "updatedAt" to FieldValue.serverTimestamp()
-    )
+    fun resolvedNameEn(): String = nameEn.ifBlank { areaName.orEmpty() }
+
+    fun localizedName(isUrdu: Boolean, isPashto: Boolean = false): String {
+        val fallbackEn = resolvedNameEn()
+        return when {
+            isPashto && !namePs.isNullOrBlank() -> namePs
+            isUrdu || isPashto -> nameUr.ifBlank { fallbackEn }
+            else -> fallbackEn.ifBlank { nameUr }
+        }
+    }
+
+    fun localizedName(lang: com.example.core.AppLanguage): String =
+        localizedName(isUrdu = lang == com.example.core.AppLanguage.UR, isPashto = lang == com.example.core.AppLanguage.PS)
+
+    fun toCreateMap(): Map<String, Any> = buildMap<String, Any?> {
+        val en = resolvedNameEn().take(80)
+        put("city", city.take(40))
+        put("nameEn", en)
+        put("nameUr", nameUr.ifBlank { en }.take(80))
+        put("namePs", namePs?.takeIf { it.isNotBlank() }?.take(80))
+        put("areaName", en)
+        put("sortOrder", sortOrder)
+        put("active", active)
+        put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }.filterValues { it != null } as Map<String, Any>
 }
 
 @Keep
@@ -202,6 +269,7 @@ data class ProviderProfile(
     val displayName: String = "",
     val businessType: String = BusinessType.INDIVIDUAL.value,
     val phoneE164: String = "",
+    val businessPhonePublic: String? = null,
     val bio: String = "",
     val experienceYears: Long = 0L,
     val categoryIds: List<String> = emptyList(),
@@ -219,16 +287,22 @@ data class ProviderProfile(
     val ratingAvg: Double = 0.0,
     val reviewCount: Long = 0L,
     val completedCount: Long = 0L,
+    val minRatePkr: Long? = null,
+    val maxRatePkr: Long? = null,
     val status: String = AccountStatus.ACTIVE.value,
     val suspensionReason: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    fun publicContactPhone(): String? =
+        businessPhonePublic?.takeIf { it.isNotBlank() } ?: phoneE164.takeIf { it.isNotBlank() }
+
     fun toCreateMap(): Map<String, Any> = buildMap<String, Any?> {
         put("userId", userId)
         put("displayName", displayName.take(60))
         put("businessType", businessType)
         put("phoneE164", phoneE164.take(20))
+        put("businessPhonePublic", businessPhonePublic?.takeIf { it.isNotBlank() }?.take(20))
         put("bio", bio.take(500))
         put("experienceYears", experienceYears.coerceIn(0L, 60L))
         put("categoryIds", categoryIds.take(10))
@@ -245,6 +319,8 @@ data class ProviderProfile(
         put("ratingAvg", 0.0)
         put("reviewCount", 0L)
         put("completedCount", 0L)
+        put("minRatePkr", minRatePkr?.coerceIn(0L, 5_000_000L))
+        put("maxRatePkr", maxRatePkr?.coerceIn(0L, 5_000_000L))
         put("status", AccountStatus.ACTIVE.value)
         put("createdAt", FieldValue.serverTimestamp())
         put("updatedAt", FieldValue.serverTimestamp())
@@ -291,6 +367,7 @@ data class Booking(
     val customerPhone: String = "",
     val providerId: String = "",
     val providerName: String = "",
+    val providerPhone: String? = null,
     val serviceId: String = "",
     val serviceTitle: String = "",
     val areaId: String = "",
@@ -301,12 +378,17 @@ data class Booking(
     val paymentChannel: String? = null,
     val paymentReference: String? = null,
     val paymentReceiptMediaId: String? = null,
+    val escrowStatus: String? = null,
+    val buyerConfirmedCompletion: Boolean = false,
+    val buyerConfirmedAt: Timestamp? = null,
     val estimatedPricePkr: Long = 0L,
+    val finalAmountPkr: Long? = null,
     val preferredAtText: String = "",
     val proposedAtText: String? = null,
     val status: String = BookingStatus.REQUESTED.value,
     val idempotencyKey: String = "",
     val reviewed: Boolean = false,
+    val completedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -316,6 +398,7 @@ data class Booking(
         put("customerPhone", customerPhone.take(20))
         put("providerId", providerId)
         put("providerName", providerName.take(60))
+        put("providerPhone", providerPhone?.takeIf { it.isNotBlank() }?.take(20))
         put("serviceId", serviceId)
         put("serviceTitle", serviceTitle.take(80))
         put("areaId", areaId.take(64))
@@ -326,6 +409,8 @@ data class Booking(
         put("paymentChannel", paymentChannel?.take(32))
         put("paymentReference", paymentReference?.take(80))
         put("paymentReceiptMediaId", paymentReceiptMediaId?.take(128))
+        put("escrowStatus", escrowStatus?.take(32))
+        put("buyerConfirmedCompletion", buyerConfirmedCompletion)
         put("estimatedPricePkr", estimatedPricePkr.coerceIn(0L, 5_000_000L))
         put("preferredAtText", preferredAtText.take(60))
         put("status", BookingStatus.REQUESTED.value)
@@ -385,6 +470,35 @@ data class BookingMessage(
         put("messageType", messageType)
         put("locationLabel", locationLabel?.take(80))
         put("createdAt", FieldValue.serverTimestamp())
+    }.filterValues { it != null } as Map<String, Any>
+}
+
+@Keep
+@IgnoreExtraProperties
+data class DirectChatThread(
+    @DocumentId val id: String = "",
+    val customerId: String = "",
+    val providerId: String = "",
+    val customerName: String = "",
+    val providerName: String = "",
+    val providerPhone: String = "",
+    val serviceTitle: String = "",
+    val lastMessageText: String = "",
+    @ServerTimestamp val lastMessageAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(): Map<String, Any> = buildMap<String, Any?> {
+        put("customerId", customerId)
+        put("providerId", providerId)
+        put("customerName", customerName.trim().ifBlank { "Customer" }.take(60))
+        put("providerName", providerName.trim().ifBlank { "Provider" }.take(60))
+        put("providerPhone", providerPhone.trim())
+        put("serviceTitle", serviceTitle.trim().ifBlank { "Direct Message" }.take(80))
+        put("lastMessageText", lastMessageText.trim().take(500))
+        put("lastMessageAt", FieldValue.serverTimestamp())
+        put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
     }.filterValues { it != null } as Map<String, Any>
 }
 
@@ -518,29 +632,80 @@ enum class WithdrawalStatus(val value: String) {
 
 @Keep
 @IgnoreExtraProperties
+data class PaymentRecord(
+    @DocumentId val id: String = "",
+    val bookingId: String = "",
+    val customerId: String = "",
+    val customerName: String = "",
+    val providerId: String = "",
+    val providerName: String = "",
+    val serviceTitle: String = "",
+    val method: String = PaymentMethod.JAZZCASH_ESCROW.value,
+    val paymentSource: String = "JAZZCASH_MERCHANT",
+    val merchantTxnRefNo: String = "",
+    val gatewayRrn: String? = null,
+    val gatewayResponseCode: String? = null,
+    val gatewayResponseMessage: String? = null,
+    val amountPkr: Long = 0L,
+    val commissionPercent: Long = EscrowConfig.COMMISSION_PERCENT,
+    val commissionPkr: Long = 0L,
+    val providerNetPkr: Long = 0L,
+    val escrowStatus: String = EscrowStatus.INITIATED.value,
+    val adminNote: String? = null,
+    val verifiedBy: String? = null,
+    val verifiedAt: Timestamp? = null,
+    val releasedAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ProviderWallet(
+    @DocumentId val id: String = "",
+    val providerId: String = "",
+    val heldBalancePkr: Long = 0L,
+    val availableBalancePkr: Long = 0L,
+    val pendingWithdrawalPkr: Long = 0L,
+    val totalEarnedPkr: Long = 0L,
+    val totalCommissionPkr: Long = 0L,
+    val totalWithdrawnPkr: Long = 0L,
+    val lastPaymentBookingId: String? = null,
+    val lastWithdrawalId: String? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
 data class WithdrawalRequest(
     @DocumentId val id: String = "",
     val providerId: String = "",
+    val providerName: String? = null,
     val amountPkr: Long = 0L,
-    val feePkr: Long = 50L,
+    val feePkr: Long = 0L,
     val netAmountPkr: Long = 0L,
     val method: String = WithdrawalMethod.JAZZCASH.value,
     val accountLabel: String = "",
     val status: String = WithdrawalStatus.PENDING.value,
+    val adminNote: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
-    fun toCreateMap(): Map<String, Any> = mapOf(
-        "providerId" to providerId,
-        "amountPkr" to amountPkr.coerceIn(500L, 5_000_000L),
-        "feePkr" to feePkr.coerceIn(0L, maxOf(0L, amountPkr - 1L)),
-        "netAmountPkr" to (amountPkr - feePkr).coerceAtLeast(1L),
-        "method" to method,
-        "accountLabel" to accountLabel.take(80),
-        "status" to WithdrawalStatus.PENDING.value,
-        "createdAt" to FieldValue.serverTimestamp(),
-        "updatedAt" to FieldValue.serverTimestamp()
-    )
+    fun toCreateMap(): Map<String, Any> {
+        val safeAmt = amountPkr.coerceIn(EscrowConfig.MIN_WITHDRAWAL_PKR, 5_000_000L)
+        return buildMap<String, Any?> {
+            put("providerId", providerId)
+            put("providerName", providerName?.trim()?.takeIf { it.isNotBlank() }?.take(60))
+            put("amountPkr", safeAmt)
+            put("feePkr", 0L)
+            put("netAmountPkr", safeAmt)
+            put("method", if (method == WithdrawalMethod.EASYPAISA.value) WithdrawalMethod.EASYPAISA.value else WithdrawalMethod.JAZZCASH.value)
+            put("accountLabel", accountLabel.take(80))
+            put("status", WithdrawalStatus.PENDING.value)
+            put("createdAt", FieldValue.serverTimestamp())
+            put("updatedAt", FieldValue.serverTimestamp())
+        }.filterValues { it != null } as Map<String, Any>
+    }
 }
 
 enum class DeviceType(val value: String) {

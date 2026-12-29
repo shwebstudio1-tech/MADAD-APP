@@ -220,7 +220,7 @@ fun AccountSecurityScreen(
                                 }
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "${primaryDevice?.userAgent ?: "MADAD Android"} • ${primaryDevice?.location ?: "Pakistan"}",
+                                    text = "${primaryDevice?.userAgent ?: "Trust Service Android"} • ${primaryDevice?.location ?: "Pakistan"}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

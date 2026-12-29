@@ -118,14 +118,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+import android.graphics.Bitmap
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.viewinterop.AndroidView
+import com.example.data.model.EscrowConfig
+
 private enum class PaymentChoice(
     val backendMethod: PaymentMethod,
     val badgeText: String,
     val accent: Color
 ) {
-    JAZZCASH(PaymentMethod.DIRECT_TRANSFER_AGREED, "Jazz", Color(0xFFD97706)),
-    EASYPAISA(PaymentMethod.DIRECT_TRANSFER_AGREED, "ep", Color(0xFF059669)),
-    CASH_ON_DELIVERY(PaymentMethod.CASH_ON_DELIVERY, "COD", Color(0xFF10B981))
+    JAZZCASH_ESCROW(PaymentMethod.JAZZCASH_ESCROW, "Merchant", Color(0xFFDC2626)),
+    CASH_ON_DELIVERY(PaymentMethod.CASH_ON_DELIVERY, "Cash", Color(0xFF10B981))
 }
 
 @Composable
@@ -148,12 +157,16 @@ fun PaymentMethodScreen(
     BackHandler(enabled = !isBusy, onBack = onBack)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var selectedChoice by rememberSaveable { mutableStateOf(PaymentChoice.CASH_ON_DELIVERY) }
+    val clipboard = LocalClipboardManager.current
+    var selectedChoice by rememberSaveable { mutableStateOf(PaymentChoice.JAZZCASH_ESCROW) }
+    var escrowAmountInput by rememberSaveable {
+        mutableStateOf(if (draft.basePricePkr > 0L) draft.basePricePkr.toString() else "")
+    }
     var promoInput by rememberSaveable { mutableStateOf("") }
     var appliedDiscountPercent by rememberSaveable { mutableIntStateOf(0) }
     var promoFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var showPaymentInfoDialog by remember { mutableStateOf(false) }
-    var tidReferenceInput by rememberSaveable { mutableStateOf("") }
+    var tidReferenceInput by remember { mutableStateOf("") }
     var receiptUriString by rememberSaveable { mutableStateOf<String?>(null) }
     var localValidationError by remember { mutableStateOf<String?>(null) }
 
@@ -180,8 +193,23 @@ fun PaymentMethodScreen(
         } else null
     }
 
-    val discountPkr = (draft.basePricePkr * appliedDiscountPercent) / 100L
-    val finalTotalPkr = (draft.basePricePkr - discountPkr).coerceAtLeast(0L)
+    val parsedEscrowAmount = remember(escrowAmountInput) {
+        escrowAmountInput.filter { it.isDigit() }.toLongOrNull() ?: 0L
+    }
+    val finalTotalPkr = if (selectedChoice == PaymentChoice.JAZZCASH_ESCROW) {
+        parsedEscrowAmount.coerceAtLeast(0L)
+    } else {
+        draft.basePricePkr.coerceAtLeast(0L)
+    }
+    val rateDisplay = if (selectedChoice == PaymentChoice.JAZZCASH_ESCROW) {
+        if (finalTotalPkr > 0L) MadadStrings.formatPkr(finalTotalPkr, lang)
+        else MadadStrings.formatPkr(0L, lang)
+    } else {
+        draft.priceRangeLabel.ifBlank {
+            if (finalTotalPkr > 0L) MadadStrings.formatPkr(finalTotalPkr, lang)
+            else MadadStrings.quoteAfterInspectionLabel.get(lang)
+        }
+    }
 
     Scaffold(
         modifier = modifier
@@ -251,34 +279,24 @@ fun PaymentMethodScreen(
                         ) {
                             Column {
                                 Text(
-                                    text = MadadStrings.totalAmountLabel.get(lang),
+                                    text = MadadStrings.estimatedRateLabel.get(lang),
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                                 )
-                                if (appliedDiscountPercent > 0) {
-                                    Text(
-                                        text = "${MadadStrings.promoDiscountLabel.get(lang)} ($appliedDiscountPercent%): -${MadadStrings.formatPkr(discountPkr, lang)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = BrandSecondary
-                                    )
-                                }
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (appliedDiscountPercent > 0) {
-                                    Text(
-                                        text = MadadStrings.formatPkr(draft.basePricePkr, lang),
-                                        style = MaterialTheme.typography.bodyMedium.copy(textDecoration = TextDecoration.LineThrough),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
                                 Text(
-                                    text = MadadStrings.formatPkr(finalTotalPkr, lang),
-                                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = BrandPrimary
+                                    text = if (selectedChoice == PaymentChoice.JAZZCASH_ESCROW) {
+                                        MadadStrings.payJazzCashEscrowTitle.get(lang)
+                                    } else {
+                                        MadadStrings.payCodTitle.get(lang)
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selectedChoice == PaymentChoice.JAZZCASH_ESCROW) BrandPrimary else BrandSecondary
                                 )
                             }
+                            Text(
+                                text = rateDisplay,
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                color = BrandPrimary
+                            )
                         }
 
                         val displayError = localValidationError ?: submitError
@@ -299,27 +317,35 @@ fun PaymentMethodScreen(
 
                         Button(
                             onClick = {
-                                val validation = PaymentValidationHelper.validateBookingPaymentInput(
-                                    channel = selectedChoice.name,
-                                    reference = tidReferenceInput
-                                )
-                                if (!validation.valid) {
-                                    localValidationError = MadadStrings.invalidTidError.get(lang)
-                                    return@Button
+                                if (isBusy) return@Button
+                                localValidationError = null
+                                if (selectedChoice == PaymentChoice.JAZZCASH_ESCROW) {
+                                    if (finalTotalPkr <= 0L) {
+                                        localValidationError = MadadStrings.escrowAmountRequiredError.get(lang)
+                                        return@Button
+                                    }
+                                    if (!EscrowConfig.isBackendConfigured()) {
+                                        localValidationError = MadadStrings.merchantNotConfiguredBody.get(lang)
+                                        return@Button
+                                    }
+                                    onSubmitBooking(
+                                        PaymentMethod.JAZZCASH_ESCROW,
+                                        "JazzCash Merchant Escrow",
+                                        finalTotalPkr,
+                                        "JAZZCASH_MERCHANT",
+                                        null,
+                                        null
+                                    )
+                                } else {
+                                    onSubmitBooking(
+                                        PaymentMethod.CASH_ON_DELIVERY,
+                                        MadadStrings.payCodTitle.en,
+                                        finalTotalPkr,
+                                        "CASH_ON_DELIVERY",
+                                        null,
+                                        null
+                                    )
                                 }
-                                val label = when (selectedChoice) {
-                                    PaymentChoice.JAZZCASH -> MadadStrings.methodJazzCash.en
-                                    PaymentChoice.EASYPAISA -> MadadStrings.methodEasyPaisa.en
-                                    PaymentChoice.CASH_ON_DELIVERY -> MadadStrings.payCodTitle.en
-                                }
-                                onSubmitBooking(
-                                    selectedChoice.backendMethod,
-                                    label,
-                                    finalTotalPkr,
-                                    validation.normalizedChannel,
-                                    validation.normalizedReference.takeIf { it.isNotBlank() },
-                                    if (selectedChoice != PaymentChoice.CASH_ON_DELIVERY) parsedReceiptUri else null
-                                )
                             },
                             enabled = !isBusy,
                             shape = RoundedCornerShape(28.dp),
@@ -426,37 +452,142 @@ fun PaymentMethodScreen(
             }
             }
 
-            // Payment Choices (JazzCash, EasyPaisa, Cash on Delivery)
-            item(key = "pay_jazzcash") {
+            // Option 1: JazzCash Escrow (Featured & Default)
+            item(key = "pay_jazzcash_escrow") {
                 PaymentOptionCard(
-                    title = MadadStrings.methodJazzCash.get(lang),
-                    subtitle = MadadStrings.payJazzCashSubtitle.get(lang),
-                    badgeText = PaymentChoice.JAZZCASH.badgeText,
-                    accent = PaymentChoice.JAZZCASH.accent,
+                    title = MadadStrings.payJazzCashEscrowTitle.get(lang),
+                    subtitle = MadadStrings.payJazzCashEscrowSubtitle.get(lang),
+                    badgeText = PaymentChoice.JAZZCASH_ESCROW.badgeText,
+                    accent = PaymentChoice.JAZZCASH_ESCROW.accent,
                     icon = Icons.Outlined.AccountBalanceWallet,
-                    selected = selectedChoice == PaymentChoice.JAZZCASH,
+                    selected = selectedChoice == PaymentChoice.JAZZCASH_ESCROW,
                     onClick = {
-                        selectedChoice = PaymentChoice.JAZZCASH
+                        selectedChoice = PaymentChoice.JAZZCASH_ESCROW
                         localValidationError = null
                     },
-                    testTag = "payment_option_jazzcash"
+                    testTag = "payment_option_jazzcash_escrow"
                 )
             }
-            item(key = "pay_easypaisa") {
-                PaymentOptionCard(
-                    title = MadadStrings.methodEasyPaisa.get(lang),
-                    subtitle = MadadStrings.payEasyPaisaSubtitle.get(lang),
-                    badgeText = PaymentChoice.EASYPAISA.badgeText,
-                    accent = PaymentChoice.EASYPAISA.accent,
-                    icon = Icons.Outlined.AccountBalanceWallet,
-                    selected = selectedChoice == PaymentChoice.EASYPAISA,
-                    onClick = {
-                        selectedChoice = PaymentChoice.EASYPAISA
-                        localValidationError = null
-                    },
-                    testTag = "payment_option_easypaisa"
-                )
+
+            if (selectedChoice == PaymentChoice.JAZZCASH_ESCROW) {
+                item(key = "jazzcash_escrow_details") {
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.5.dp, Color(0xFFDC2626).copy(alpha = 0.35f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("jazzcash_merchant_card")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            // In-App Official JazzCash Merchant Gateway Banner (zero personal phone numbers)
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color(0xFFDC2626).copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.25f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFDC2626).copy(alpha = 0.14f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Lock,
+                                            contentDescription = null,
+                                            tint = Color(0xFFB91C1C),
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = MadadStrings.merchantCheckoutTitle.get(lang),
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = Color(0xFFB91C1C)
+                                        )
+                                        Text(
+                                            text = MadadStrings.merchantCheckoutNote.get(lang),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (!EscrowConfig.isBackendConfigured()) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = BrandWarning.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, BrandWarning.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("merchant_setup_pending_banner")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = MadadStrings.merchantNotConfiguredTitle.get(lang),
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = BrandWarning
+                                        )
+                                        Text(
+                                            text = MadadStrings.merchantNotConfiguredBody.get(lang),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+
+                            Text(
+                                text = MadadStrings.escrowHowItWorksNote.get(lang),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            // Amount Input (PKR)
+                            OutlinedTextField(
+                                value = escrowAmountInput,
+                                onValueChange = { raw ->
+                                    if (!isBusy) {
+                                        escrowAmountInput = raw.filter { it.isDigit() }.take(7)
+                                        localValidationError = null
+                                    }
+                                },
+                                label = { Text(MadadStrings.escrowAmountLabel.get(lang)) },
+                                placeholder = { Text(MadadStrings.escrowAmountHint.get(lang)) },
+                                prefix = { Text("Rs. ", fontWeight = FontWeight.Bold) },
+                                singleLine = true,
+                                enabled = !isBusy,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("escrow_amount_input")
+                            )
+                        }
+                    }
+                }
             }
+
+            // Option 2: Direct Cash on Visit
             item(key = "pay_cod") {
                 PaymentOptionCard(
                     title = MadadStrings.payCodTitle.get(lang),
@@ -471,185 +602,6 @@ fun PaymentMethodScreen(
                     },
                     testTag = "payment_option_cod"
                 )
-            }
-
-            if (selectedChoice != PaymentChoice.CASH_ON_DELIVERY) {
-                item {
-                    Card(
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, selectedChoice.accent.copy(alpha = 0.28f)),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ReceiptLong,
-                                    contentDescription = null,
-                                    tint = selectedChoice.accent,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = MadadStrings.paymentTidLabel.get(lang),
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                                )
-                            }
-                            Text(
-                                text = MadadStrings.transferInstructionsNote.get(lang),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            OutlinedTextField(
-                                value = tidReferenceInput,
-                                onValueChange = {
-                                    tidReferenceInput = it.take(64)
-                                    localValidationError = null
-                                },
-                                label = { Text(MadadStrings.paymentTidLabel.get(lang)) },
-                                placeholder = { Text(MadadStrings.paymentTidHint.get(lang)) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = BrandPrimary,
-                                    unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("payment_tid_input")
-                            )
-
-                            Text(
-                                text = MadadStrings.paymentReceiptLabel.get(lang),
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        receiptPickerLauncher.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    },
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("payment_attach_receipt_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = if (parsedReceiptUri != null) Icons.Rounded.CheckCircle else Icons.Outlined.UploadFile,
-                                        contentDescription = null,
-                                        tint = if (parsedReceiptUri != null) BrandSecondary else BrandPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = if (parsedReceiptUri != null) {
-                                            MadadStrings.receiptAttachedBadge.get(lang)
-                                        } else {
-                                            MadadStrings.attachReceiptBtn.get(lang)
-                                        },
-                                        color = if (parsedReceiptUri != null) BrandSecondary else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (receiptThumbnail != null) {
-                                    Image(
-                                        bitmap = receiptThumbnail!!,
-                                        contentDescription = MadadStrings.receiptAttachedBadge.get(lang),
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Promo Code Row
-            item {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = promoInput,
-                            onValueChange = { promoInput = it.uppercase() },
-                            placeholder = {
-                                Text(
-                                    text = MadadStrings.promoCodeHint.get(lang),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(Icons.Outlined.LocalOffer, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
-                                focusedBorderColor = BrandPrimary
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("payment_promo_input")
-                        )
-                        Button(
-                            onClick = {
-                                when (promoInput.trim().uppercase()) {
-                                    "MADAD20" -> {
-                                        appliedDiscountPercent = 20
-                                        promoFeedback = true to MadadStrings.promoAppliedMsg.get(lang)
-                                    }
-                                    "MADAD10" -> {
-                                        appliedDiscountPercent = 10
-                                        promoFeedback = true to MadadStrings.promoAppliedMsg.get(lang)
-                                    }
-                                    else -> {
-                                        appliedDiscountPercent = 0
-                                        promoFeedback = false to MadadStrings.promoInvalidMsg.get(lang)
-                                    }
-                                }
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
-                            modifier = Modifier
-                                .height(52.dp)
-                                .testTag("payment_apply_promo_btn")
-                        ) {
-                            Text(MadadStrings.applyPromoBtn.get(lang), fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    promoFeedback?.let { (success, msg) ->
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (success) BrandSecondary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
             }
 
                 item { Spacer(modifier = Modifier.height(6.dp)) }
@@ -687,10 +639,10 @@ fun BookingSuccessScreen(
     var copiedNotice by remember { mutableStateOf(false) }
 
     val primaryCategory = categories.firstOrNull { it.id == provider.categoryIds.firstOrNull() }
-    val professionLabel = primaryCategory?.let { if (lang == AppLanguage.UR) it.nameUr else it.nameEn }
+    val professionLabel = primaryCategory?.localizedName(lang)
         ?: MadadStrings.roleProviderLabel.get(lang)
     val categoryVisual = categoryVisualFor(primaryCategory?.iconKey ?: "build")
-    val displayBookingId = "#${bookingId.uppercase()}"
+    val displayBookingId = bookingId
 
     Scaffold(
         modifier = modifier
@@ -1001,7 +953,7 @@ fun BookingSuccessScreen(
                 }
             }
 
-            // Progress Stepper Timeline
+            // Honest Progress Stepper Timeline
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1009,15 +961,15 @@ fun BookingSuccessScreen(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 SuccessTimelineRow(
-                    title = MadadStrings.stepBookingConfirmed.get(lang),
+                    title = MadadStrings.timelineConfirmedTitle.get(lang),
                     subtitle = scheduledText,
                     completed = true,
                     showBottomLine = true
                 )
                 SuccessTimelineRow(
-                    title = MadadStrings.stepServiceInProgress.get(lang),
-                    subtitle = MadadStrings.stepWeWillNotify.get(lang),
-                    completed = true,
+                    title = MadadStrings.timelineConfirmedSubtitle.get(lang),
+                    subtitle = MadadStrings.noReplyChooseAnotherHint.get(lang),
+                    completed = false,
                     showBottomLine = true
                 )
                 SuccessTimelineRow(
@@ -1177,3 +1129,129 @@ private fun SuccessTimelineRow(
         }
     }
 }
+
+/**
+ * Locked-down in-app JazzCash Merchant Checkout WebView.
+ * Only permits HTTPS navigation to our backend return/checkout host and official JazzCash domains.
+ * Intercepts `trustservice://payment-result?...` deep links to return directly to the app.
+ */
+@Composable
+fun JazzCashCheckoutScreen(
+    lang: AppLanguage,
+    checkoutUrl: String,
+    onResult: (status: String, bookingId: String, reference: String) -> Unit,
+    onCancel: () -> Unit
+) {
+    BackHandler(onBack = onCancel)
+    var pageLoading by remember { mutableStateOf(true) }
+    val allowedHosts = remember(checkoutUrl) {
+        val backendHost = runCatching { Uri.parse(checkoutUrl).host?.lowercase() }.getOrNull()
+        setOfNotNull(
+            backendHost,
+            "sandbox.jazzcash.com.pk",
+            "payments.jazzcash.com.pk"
+        )
+    }
+
+    Scaffold(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularHeaderIconButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = MadadStrings.backContentDesc.get(lang),
+                    onClick = onCancel,
+                    testTag = "jazzcash_checkout_close_btn"
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = MadadStrings.merchantCheckoutTitle.get(lang),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = MadadStrings.escrowBadgeTitle.get(lang),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = BrandSecondary
+                    )
+                }
+            }
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .navigationBarsPadding()
+        ) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        settings.setSupportMultipleWindows(false)
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                pageLoading = true
+                            }
+
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                pageLoading = false
+                            }
+
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean {
+                                val uri = request?.url ?: return true
+                                val scheme = uri.scheme?.lowercase().orEmpty()
+                                if (scheme == "trustservice" && uri.host?.equals("payment-result", ignoreCase = true) == true) {
+                                    val status = uri.getQueryParameter("status").orEmpty()
+                                    val bookingId = uri.getQueryParameter("bookingId").orEmpty()
+                                    val ref = uri.getQueryParameter("ref").orEmpty()
+                                    onResult(status, bookingId, ref)
+                                    return true
+                                }
+                                val host = uri.host?.lowercase().orEmpty()
+                                val hostAllowed = allowedHosts.any { allowed ->
+                                    host == allowed || host.endsWith(".$allowed")
+                                }
+                                return !(scheme == "https" && hostAllowed)
+                            }
+                        }
+                        if (checkoutUrl.startsWith("https://")) {
+                            loadUrl(checkoutUrl)
+                        }
+                    }
+                }
+            )
+            if (pageLoading) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background.copy(alpha = 0.65f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = BrandPrimary)
+                }
+            }
+        }
+    }
+}
+

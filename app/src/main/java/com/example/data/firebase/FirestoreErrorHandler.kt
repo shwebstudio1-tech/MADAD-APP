@@ -30,9 +30,24 @@ fun handleFirestoreError(
         ?: causes.firstOrNull { it !is CancellationException }
         ?: exception
 
+    val code = (rootError as? FirebaseFirestoreException)?.code
     if (BuildConfig.DEBUG) {
-        val codeLabel = (rootError as? FirebaseFirestoreException)?.code?.name ?: rootError::class.java.simpleName
+        val codeLabel = code?.name ?: rootError::class.java.simpleName
         Log.e("FirestoreError", "Firestore ${operationType.value} failed ($codeLabel) on ${path ?: "<unknown>"}")
     }
-    return "Request could not be completed. Please check your permissions and connection."
+    return when (code) {
+        FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+            "Please sign in with a verified account to perform this action."
+        FirebaseFirestoreException.Code.UNAVAILABLE,
+        FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
+            "Connection issue. Please check your internet and try again."
+        FirebaseFirestoreException.Code.NOT_FOUND ->
+            "The requested record could not be found."
+        FirebaseFirestoreException.Code.ALREADY_EXISTS ->
+            "This request has already been submitted."
+        FirebaseFirestoreException.Code.FAILED_PRECONDITION ->
+            "Action could not be completed. Please refresh and try again."
+        else ->
+            "Request could not be completed. Please check your connection and try again."
+    }
 }

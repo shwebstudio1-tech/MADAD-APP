@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Home
@@ -49,10 +51,13 @@ import androidx.compose.material.icons.outlined.HomeRepairService
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Plumbing
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Sync
@@ -85,8 +90,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.example.core.LocationHelper
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -178,6 +186,13 @@ fun ProviderDashboardScreen(
     } ?: MadadStrings.defaultCityMardan.get(lang)
 
     val verificationStatus = VerificationStatus.fromRaw(provider.verificationStatus)
+    val isProfileInfoComplete = provider.displayName.trim().length >= 2 &&
+        provider.categoryIds.isNotEmpty() &&
+        provider.coverageAreaIds.isNotEmpty() &&
+        provider.bio.trim().isNotBlank()
+    val isPubliclyVisible = provider.status == com.example.data.model.AccountStatus.ACTIVE.value &&
+        verificationStatus == VerificationStatus.VERIFIED &&
+        isProfileInfoComplete
     var proposeDialogBooking by remember { mutableStateOf<Booking?>(null) }
 
     Box(
@@ -345,6 +360,94 @@ fun ProviderDashboardScreen(
                 }
             }
 
+            if (!isPubliclyVisible) {
+                val isPending = verificationStatus == VerificationStatus.PENDING
+                val isRejected = verificationStatus == VerificationStatus.REJECTED ||
+                    verificationStatus == VerificationStatus.MORE_INFO_NEEDED
+                val accent = when {
+                    isRejected -> MaterialTheme.colorScheme.error
+                    isPending -> BrandPrimary
+                    else -> BrandWarning
+                }
+                val warnTitle = when {
+                    !isProfileInfoComplete -> MadadStrings.providerIncompleteInfoTitle.get(lang)
+                    isPending -> MadadStrings.providerHiddenPendingTitle.get(lang)
+                    else -> MadadStrings.providerHiddenUnverifiedTitle.get(lang)
+                }
+                val warnBody = when {
+                    !isProfileInfoComplete -> MadadStrings.providerIncompleteInfoBody.get(lang)
+                    isPending -> MadadStrings.providerHiddenPendingBody.get(lang)
+                    isRejected && !provider.verificationNote.isNullOrBlank() -> provider.verificationNote!!
+                    else -> MadadStrings.providerHiddenUnverifiedBody.get(lang)
+                }
+                val ctaLabel = when {
+                    !isProfileInfoComplete -> MadadStrings.completeProfileCta.get(lang)
+                    isPending -> MadadStrings.viewStatusCta.get(lang)
+                    else -> MadadStrings.requestVerificationCta.get(lang)
+                }
+                val ctaAction: () -> Unit = when {
+                    !isProfileInfoComplete -> onOpenEditProfile
+                    else -> onOpenKycVerification
+                }
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = accent.copy(alpha = 0.10f)),
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("provider_hidden_warning_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isPending) Icons.Outlined.Schedule else Icons.Outlined.WarningAmber,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = warnTitle,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = accent
+                                )
+                                Text(
+                                    text = warnBody,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = ctaAction,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("provider_hidden_warning_cta")
+                        ) {
+                            Text(
+                                text = ctaLabel,
+                                color = accent,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
             // 3-Metric Stat Card
             Card(
                 shape = RoundedCornerShape(20.dp),
@@ -422,14 +525,16 @@ fun ProviderDashboardScreen(
                             color = Color.White
                         )
                         Text(
-                            text = if (provider.available) {
+                            text = if (!isPubliclyVisible) {
+                                MadadStrings.providerHiddenStatusLine.get(lang)
+                            } else if (provider.available) {
                                 "${MadadStrings.availabilityOnline.get(lang)} • ${MadadStrings.keepProfileActiveSubtitle.get(lang)}"
                             } else {
                                 MadadStrings.availabilityOffline.get(lang)
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.9f),
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -992,12 +1097,17 @@ fun ProviderBookingsTabScreen(
     }
 
     if (showAreaFilterSheet) {
+        var areaSearchQuery by remember { mutableStateOf("") }
+        val filteredSheetAreas = remember(areas, areaSearchQuery) {
+            if (areaSearchQuery.isBlank()) areas
+            else areas.filter { LocationHelper.areaMatchesQuery(it, areaSearchQuery) }
+        }
         ModalBottomSheet(onDismissRequest = { showAreaFilterSheet = false }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
                     .navigationBarsPadding()
+                    .imePadding()
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -1005,46 +1115,100 @@ fun ProviderBookingsTabScreen(
                     text = MadadStrings.filterBookingsTitle.get(lang),
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                 )
-                Surface(
-                    onClick = {
-                        selectedAreaFilterId = ""
-                        showAreaFilterSheet = false
+                OutlinedTextField(
+                    value = areaSearchQuery,
+                    onValueChange = { areaSearchQuery = it },
+                    singleLine = true,
+                    shape = RoundedCornerShape(24.dp),
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (areaSearchQuery.isNotEmpty()) {
+                            IconButton(onClick = { areaSearchQuery = "" }) {
+                                Icon(Icons.Outlined.Close, contentDescription = MadadStrings.clearSearchDesc.get(lang))
+                            }
+                        }
                     },
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (selectedAreaFilterId.isBlank()) BrandPrimary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = MadadStrings.allAreasFilterLabel.get(lang),
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontWeight = if (selectedAreaFilterId.isBlank()) FontWeight.Bold else FontWeight.Normal
-                        ),
-                        color = if (selectedAreaFilterId.isBlank()) BrandPrimary else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(14.dp)
-                    )
-                }
-                areas.forEach { area ->
-                    val chosen = selectedAreaFilterId == area.id
-                    Surface(
-                        onClick = {
-                            selectedAreaFilterId = area.id
-                            showAreaFilterSheet = false
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (chosen) BrandPrimary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    placeholder = {
                         Text(
-                            text = if (lang == AppLanguage.UR) area.nameUr else area.nameEn,
-                            style = MaterialTheme.typography.bodyLarge.copy(
-                                fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal
-                            ),
-                            color = if (chosen) BrandPrimary else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(14.dp)
+                            text = MadadStrings.searchAreaPlaceholder.get(lang),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("provider_bookings_area_search_input")
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (areaSearchQuery.isBlank()) {
+                        item(key = "all_areas_filter") {
+                            Surface(
+                                onClick = {
+                                    selectedAreaFilterId = ""
+                                    showAreaFilterSheet = false
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selectedAreaFilterId.isBlank()) BrandPrimary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = MadadStrings.allAreasFilterLabel.get(lang),
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontWeight = if (selectedAreaFilterId.isBlank()) FontWeight.Bold else FontWeight.Normal
+                                    ),
+                                    color = if (selectedAreaFilterId.isBlank()) BrandPrimary else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (filteredSheetAreas.isEmpty()) {
+                        item(key = "empty_filter_areas") {
+                            Text(
+                                text = MadadStrings.noMatchingLocationsLabel.get(lang),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 16.dp)
+                            )
+                        }
+                    } else {
+                        items(filteredSheetAreas, key = { it.id }) { area ->
+                            val chosen = selectedAreaFilterId == area.id
+                            val areaLabel = if (lang == AppLanguage.UR) area.nameUr else area.nameEn
+                            val cityLabel = LocationHelper.cityDisplayName(area.city, lang)
+                            Surface(
+                                onClick = {
+                                    selectedAreaFilterId = area.id
+                                    showAreaFilterSheet = false
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (chosen) BrandPrimary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                    Text(
+                                        text = areaLabel,
+                                        style = MaterialTheme.typography.bodyLarge.copy(
+                                            fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal
+                                        ),
+                                        color = if (chosen) BrandPrimary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = cityLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(12.dp))
             }
         }
     }
@@ -1629,6 +1793,7 @@ fun ProviderServicesTabScreen(
     onBack: (() -> Unit)? = null,
     onSaveService: (ProviderService, onDone: () -> Unit) -> Unit,
     onDeleteService: (String) -> Unit,
+    onCreateCustomCategory: (suspend (nameEn: String, nameUr: String, iconKey: String) -> Result<ServiceCategory>)? = null,
     modifier: Modifier = Modifier
 ) {
     if (onBack != null) {
@@ -1824,7 +1989,9 @@ fun ProviderServicesTabScreen(
             lang = lang,
             initialService = editingService,
             defaultCategoryId = defaultCatId,
+            categories = categories,
             isBusy = isBusy,
+            onCreateCustomCategory = onCreateCustomCategory,
             onDismiss = {
                 showAddDialog = false
                 editingService = null
@@ -1844,14 +2011,23 @@ fun SaveServiceDialog(
     lang: AppLanguage,
     initialService: ProviderService?,
     defaultCategoryId: String,
+    categories: List<ServiceCategory> = emptyList(),
     isBusy: Boolean,
+    onCreateCustomCategory: (suspend (nameEn: String, nameUr: String, iconKey: String) -> Result<ServiceCategory>)? = null,
     onDismiss: () -> Unit,
     onSave: (ProviderService) -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     var title by remember { mutableStateOf(initialService?.title.orEmpty()) }
     var description by remember { mutableStateOf(initialService?.description.orEmpty()) }
     var minPrice by remember { mutableStateOf((initialService?.priceMinPkr ?: 1000L).toString()) }
     var maxPrice by remember { mutableStateOf((initialService?.priceMaxPkr ?: 2000L).toString()) }
+    var selectedCategoryId by remember(initialService?.id, defaultCategoryId) {
+        mutableStateOf(initialService?.categoryId?.takeIf { it.isNotBlank() } ?: defaultCategoryId)
+    }
+    var showNewCatField by remember { mutableStateOf(false) }
+    var newCatName by remember { mutableStateOf("") }
+    var createCatBusy by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -1877,6 +2053,92 @@ fun SaveServiceDialog(
                     placeholder = { Text(MadadStrings.serviceTitleHint.get(lang)) },
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (categories.isNotEmpty() || onCreateCustomCategory != null) {
+                    Text(
+                        text = MadadStrings.serviceCategoryLabel.get(lang),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(categories, key = { it.id }) { cat ->
+                            val selected = selectedCategoryId == cat.id
+                            FilterChip(
+                                selected = selected,
+                                onClick = { selectedCategoryId = cat.id },
+                                label = { Text(if (lang == AppLanguage.UR) cat.nameUr else cat.nameEn) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = BrandPrimary,
+                                    selectedLabelColor = Color.White
+                                ),
+                                modifier = Modifier.testTag("service_dialog_cat_${cat.id}")
+                            )
+                        }
+                        if (onCreateCustomCategory != null) {
+                            item(key = "add_new_cat_chip") {
+                                FilterChip(
+                                    selected = showNewCatField,
+                                    onClick = { showNewCatField = !showNewCatField },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Add,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = { Text(MadadStrings.addNewCategoryBtn.get(lang)) },
+                                    modifier = Modifier.testTag("service_dialog_add_cat_chip")
+                                )
+                            }
+                        }
+                    }
+                    if (showNewCatField && onCreateCustomCategory != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = newCatName,
+                                onValueChange = {
+                                    newCatName = it.take(50)
+                                    errorMsg = null
+                                },
+                                singleLine = true,
+                                placeholder = { Text(MadadStrings.newCategoryNameHint.get(lang)) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("service_dialog_new_cat_input")
+                            )
+                            Button(
+                                enabled = !createCatBusy && newCatName.trim().length >= 2,
+                                onClick = {
+                                    createCatBusy = true
+                                    scope.launch {
+                                        val res = onCreateCustomCategory(newCatName.trim(), "", "work")
+                                        createCatBusy = false
+                                        res.onSuccess { created ->
+                                            selectedCategoryId = created.id
+                                            newCatName = ""
+                                            showNewCatField = false
+                                        }.onFailure { err ->
+                                            errorMsg = err.message
+                                        }
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("service_dialog_new_cat_save_btn")
+                            ) {
+                                if (createCatBusy) {
+                                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                } else {
+                                    Text(MadadStrings.addAndSelectCategoryBtn.get(lang), maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = description,
                     onValueChange = { description = it.take(300) },
@@ -1917,7 +2179,7 @@ fun SaveServiceDialog(
                         ProviderService(
                             id = initialService?.id.orEmpty(),
                             providerId = initialService?.providerId.orEmpty(),
-                            categoryId = initialService?.categoryId?.takeIf { it.isNotBlank() } ?: defaultCategoryId,
+                            categoryId = selectedCategoryId.ifBlank { defaultCategoryId },
                             title = title.trim(),
                             description = description.trim(),
                             priceType = if (maxVal > minVal) PriceType.STARTING_FROM.value else PriceType.FIXED.value,

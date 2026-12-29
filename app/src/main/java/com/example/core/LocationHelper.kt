@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import com.example.data.model.MardanArea
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
@@ -292,6 +293,162 @@ object LocationHelper {
                 first.adminArea?.takeIf { it.isNotBlank() }
             ).distinct().joinToString(", ").ifBlank { first.getAddressLine(0) }
         }.getOrNull()
+    }
+
+    fun normalizeLocationQuery(rawQuery: String): String {
+        val raw = rawQuery.trim().lowercase()
+        return when (raw) {
+            "pindi" -> "rawalpindi"
+            "isb" -> "islamabad"
+            "lhr" -> "lahore"
+            "khi" -> "karachi"
+            "psh", "pesh" -> "peshawar"
+            "fsd" -> "faisalabad"
+            "mux" -> "multan"
+            "hyd" -> "hyderabad"
+            "abt", "abbott" -> "abbottabad"
+            "guj" -> "gujranwala"
+            "skt" -> "sialkot"
+            "swt" -> "swat"
+            "qta", "uet" -> "quetta"
+            "mrd" -> "mardan"
+            else -> raw
+        }
+    }
+
+    fun areaMatchesQuery(
+        areaId: String,
+        nameEn: String,
+        nameUr: String,
+        city: String,
+        rawQuery: String
+    ): Boolean {
+        val trimmed = rawQuery.trim()
+        if (trimmed.isEmpty()) return true
+        val norm = normalizeLocationQuery(trimmed)
+        val cityUr = cityDisplayName(city, AppLanguage.UR)
+        val haystack = listOf(areaId, nameEn, nameUr, city, cityUr)
+            .joinToString(" ")
+            .lowercase()
+        if (haystack.contains(norm) || haystack.contains(trimmed.lowercase())) return true
+        val tokens = trimmed.lowercase().split(" ", ",", "•")
+            .map { normalizeLocationQuery(it) }
+            .filter { it.isNotBlank() }
+        return tokens.isNotEmpty() && tokens.all { token -> haystack.contains(token) }
+    }
+
+    fun areaMatchesQuery(area: MardanArea, rawQuery: String): Boolean =
+        areaMatchesQuery(
+            areaId = area.id,
+            nameEn = area.resolvedNameEn(),
+            nameUr = area.nameUr,
+            city = area.city,
+            rawQuery = rawQuery
+        )
+
+    suspend fun forwardGeocodePakistan(
+        context: Context,
+        rawQuery: String
+    ): List<GpsLocationMatch> = withContext(Dispatchers.IO) {
+        val clean = rawQuery.trim()
+        if (clean.length < 2) return@withContext emptyList()
+        val norm = normalizeLocationQuery(clean)
+
+        val localMatches = PAKISTAN_AREA_COORDS
+            .filter {
+                areaMatchesQuery(
+                    areaId = it.areaId,
+                    nameEn = it.nameEn,
+                    nameUr = it.nameUr,
+                    city = it.city,
+                    rawQuery = clean
+                )
+            }
+            .take(5)
+            .map { area ->
+                GpsLocationMatch(
+                    areaId = area.areaId,
+                    areaNameEn = area.nameEn,
+                    areaNameUr = area.nameUr,
+                    city = area.city,
+                    distanceKm = 0.0,
+                    latitude = area.lat,
+                    longitude = area.lng,
+                    resolvedAddress = "${area.nameEn}, ${area.city}"
+                )
+            }
+
+        val cityMatches = PAKISTAN_CITIES
+            .filter {
+                it.cityKey.lowercase().contains(norm) ||
+                    it.nameEn.lowercase().contains(norm) ||
+                    it.nameUr.contains(clean)
+            }
+            .take(3)
+            .mapNotNull { city ->
+                val defaultArea = coordsForArea(city.defaultAreaId)
+                if (localMatches.any { it.city.equals(city.cityKey, ignoreCase = true) && it.areaId == defaultArea.areaId }) {
+                    null
+                } else {
+                    GpsLocationMatch(
+                        areaId = defaultArea.areaId,
+                        areaNameEn = city.nameEn,
+                        areaNameUr = city.nameUr,
+                        city = city.cityKey,
+                        distanceKm = 0.0,
+                        latitude = city.centerLat,
+                        longitude = city.centerLng,
+                        resolvedAddress = "${city.nameEn}, ${city.provinceEn}, Pakistan"
+                    )
+                }
+            }
+
+        val geocoderMatches = if (Geocoder.isPresent()) {
+            runCatching {
+                val geocoder = Geocoder(context, Locale.getDefault())
+                val queryWithCountry = if (clean.contains("pakistan", ignoreCase = true)) clean else "$clean, Pakistan"
+                val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    suspendCancellableCoroutine { cont ->
+                        geocoder.getFromLocationName(queryWithCountry, 5) { list ->
+                            if (cont.isActive) cont.resume(list)
+                        }
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    geocoder.getFromLocationName(queryWithCountry, 5).orEmpty()
+                }
+                addresses.mapNotNull { addr ->
+                    val lat = addr.latitude
+                    val lng = addr.longitude
+                    if (lat !in 23.6..37.1 || lng !in 60.8..76.2) return@mapNotNull null
+                    val (nearest, distKm) = findNearestPakistanArea(lat, lng)
+                    val label = listOfNotNull(
+                        addr.featureName?.takeIf { it.isNotBlank() && !it.equals("Pakistan", true) },
+                        addr.subLocality?.takeIf { it.isNotBlank() },
+                        addr.locality?.takeIf { it.isNotBlank() },
+                        addr.adminArea?.takeIf { it.isNotBlank() }
+                    ).distinct().joinToString(", ").ifBlank {
+                        addr.getAddressLine(0) ?: "${nearest.nameEn}, ${nearest.city}"
+                    }
+                    GpsLocationMatch(
+                        areaId = nearest.areaId,
+                        areaNameEn = nearest.nameEn,
+                        areaNameUr = nearest.nameUr,
+                        city = nearest.city,
+                        distanceKm = distKm,
+                        latitude = lat,
+                        longitude = lng,
+                        resolvedAddress = label
+                    )
+                }
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+
+        (cityMatches + localMatches + geocoderMatches)
+            .distinctBy { it.resolvedAddress.lowercase() }
+            .take(6)
     }
 
     fun openAreaOrCoordsInMaps(

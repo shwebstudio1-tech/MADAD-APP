@@ -946,7 +946,7 @@ fun AboutAppScreen(
     fun launchEmail() {
         val intent = Intent(Intent.ACTION_SENDTO).apply {
             data = Uri.parse("mailto:shwebstudio1@gmail.com")
-            putExtra(Intent.EXTRA_SUBJECT, "MADAD App Feedback")
+            putExtra(Intent.EXTRA_SUBJECT, "Trust Service App Feedback")
         }
         val ok = runCatching { context.startActivity(intent) }.isSuccess
         if (!ok) {
@@ -1134,6 +1134,17 @@ fun AboutAppScreen(
                             subtitle = MadadStrings.privacyPolicySubtitle.get(lang),
                             onClick = onOpenPrivacy,
                             testTag = "about_privacy_row"
+                        )
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f),
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                        AboutInfoRow(
+                            icon = Icons.Outlined.Language,
+                            title = if (lang == AppLanguage.UR) "آن لائن پرائیویسی پالیسی" else "Online Privacy Policy",
+                            subtitle = MadadStrings.PRIVACY_POLICY_URL,
+                            onClick = { MadadStrings.openExternalUrl(context, MadadStrings.PRIVACY_POLICY_URL) },
+                            testTag = "about_privacy_online_row"
                         )
                     }
                 }

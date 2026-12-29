@@ -1,9 +1,11 @@
 package com.example.ui.provider
 
+import android.Manifest
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -31,6 +34,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,20 +43,26 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.HeadsetMic
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.WorkOutline
 import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -60,17 +71,23 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -124,7 +141,10 @@ import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
+import com.example.core.LocationHelper
 import com.example.core.ProviderCredentialStore
+import com.example.ui.home.InAppMapPickerDialog
+import com.example.ui.home.categoryVisualFor
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.example.ui.theme.BrandPrimary
@@ -151,7 +171,11 @@ fun BecomeServiceProviderScreen(
     isBusy: Boolean,
     serverError: String?,
     onBack: () -> Unit,
-    onSubmitRegistration: (profile: ProviderProfile, providerEmail: String) -> Unit
+    onSubmitRegistration: (profile: ProviderProfile, providerEmail: String) -> Unit,
+    onCreateCustomCategory: suspend (nameEn: String, nameUr: String, iconKey: String) -> Result<ServiceCategory> = { en, ur, icon ->
+        Result.success(ServiceCategory(id = "cat_${en.lowercase().replace(" ", "_")}", slug = "custom", nameEn = en, nameUr = ur.ifBlank { en }, iconKey = icon))
+    },
+    onCreateCustomArea: (suspend (city: String, nameEn: String, nameUr: String) -> Result<MardanArea>)? = null
 ) {
     BackHandler { onBack() }
 
@@ -187,10 +211,9 @@ fun BecomeServiceProviderScreen(
     }
     var customProfession by rememberSaveable(existingProvider?.id) { mutableStateOf("") }
     var selectedAreaIds by rememberSaveable(existingProvider?.id, defaultAreaId) {
-        mutableStateOf(
-            existingProvider?.coverageAreaIds?.takeIf { it.isNotEmpty() }
-                ?: listOfNotNull(defaultAreaId.takeIf { it.isNotBlank() })
-        )
+        val initial = existingProvider?.coverageAreaIds?.firstOrNull()
+            ?: defaultAreaId.takeIf { it.isNotBlank() }
+        mutableStateOf(listOfNotNull(initial))
     }
     var experienceInput by rememberSaveable(existingProvider?.id) {
         mutableStateOf(
@@ -220,7 +243,9 @@ fun BecomeServiceProviderScreen(
     var localError by remember { mutableStateOf<String?>(null) }
 
     var showProfessionSheet by remember { mutableStateOf(false) }
+    var openAddCategoryOnOpen by remember { mutableStateOf(false) }
     var showAreasSheet by remember { mutableStateOf(false) }
+    var showProviderMapPicker by remember { mutableStateOf(false) }
     var showTermsDialog by remember { mutableStateOf(false) }
 
     val ownerUid = existingProvider?.userId?.takeIf { it.isNotBlank() } ?: userProfile?.uid.orEmpty()
@@ -592,12 +617,45 @@ fun BecomeServiceProviderScreen(
                         icon = Icons.Outlined.WorkOutline,
                         text = selectedProfessionText,
                         hasSelection = selectedCategoryIds.isNotEmpty(),
-                        onClick = { showProfessionSheet = true },
+                        onClick = {
+                            openAddCategoryOnOpen = false
+                            showProfessionSheet = true
+                        },
                         modifier = Modifier.testTag("provider_profession_picker")
                     )
 
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(
+                            onClick = {
+                                openAddCategoryOnOpen = true
+                                showProfessionSheet = true
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("provider_quick_add_category_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = null,
+                                tint = BrandPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = MadadStrings.addNewCategoryBtn.get(lang),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = BrandPrimary
+                            )
+                        }
+                    }
+
                     if ("other" in selectedCategoryIds) {
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                         FieldSectionLabel(MadadStrings.customProfessionLabel.get(lang))
                         OutlinedTextField(
                             value = customProfession,
@@ -616,17 +674,16 @@ fun BecomeServiceProviderScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     FieldSectionLabel(MadadStrings.selectCoverageLocationLabel.get(lang))
                     val selectedAreaText = if (selectedAreaIds.isEmpty()) {
                         MadadStrings.selectCoverageLocationLabel.get(lang)
                     } else {
-                        areas.filter { it.id in selectedAreaIds }
-                            .joinToString(", ") {
-                                val nm = if (lang == AppLanguage.UR) it.nameUr else it.nameEn
-                                "$nm (${com.example.core.LocationHelper.cityDisplayName(it.city, lang)})"
-                            }
+                        areas.firstOrNull { it.id == selectedAreaIds.first() }?.let {
+                            val nm = it.localizedName(lang)
+                            "$nm (${LocationHelper.cityDisplayName(it.city, lang)})"
+                        } ?: MadadStrings.selectCoverageLocationLabel.get(lang)
                     }
                     SelectorPillField(
                         icon = Icons.Outlined.LocationOn,
@@ -898,17 +955,11 @@ fun BecomeServiceProviderScreen(
     }
 
     if (showProfessionSheet) {
-        val baseItems = categories.map { it.id to if (lang == AppLanguage.UR) it.nameUr else it.nameEn }
-        val professionItems = if (categories.any { it.id.equals("other", ignoreCase = true) }) {
-            baseItems
-        } else {
-            baseItems + ("other" to MadadStrings.professionOtherOption.get(lang))
-        }
-        MultiSelectBottomSheet(
-            title = MadadStrings.professionPickerTitle.get(lang),
-            doneLabel = MadadStrings.doneButton.get(lang),
-            items = professionItems,
+        ProviderCategoryMultiSelectSheet(
+            lang = lang,
+            categories = categories,
             selectedIds = selectedCategoryIds.toSet(),
+            startInAddMode = openAddCategoryOnOpen,
             onToggle = { id ->
                 selectedCategoryIds = if (id in selectedCategoryIds) {
                     selectedCategoryIds - id
@@ -917,28 +968,70 @@ fun BecomeServiceProviderScreen(
                 }
                 localError = null
             },
-            onDismiss = { showProfessionSheet = false }
+            onCreateCategory = { nameEn, nameUr, iconKey ->
+                val res = onCreateCustomCategory(nameEn, nameUr, iconKey)
+                res.onSuccess { created ->
+                    if (created.id !in selectedCategoryIds) {
+                        selectedCategoryIds = (selectedCategoryIds + created.id).take(10)
+                    }
+                    localError = null
+                    Toast.makeText(context, MadadStrings.categoryCreatedToast.get(lang), Toast.LENGTH_SHORT).show()
+                }
+                res
+            },
+            onDismiss = {
+                showProfessionSheet = false
+                openAddCategoryOnOpen = false
+            }
         )
     }
 
     if (showAreasSheet) {
-        MultiSelectBottomSheet(
-            title = MadadStrings.areaPickerMultiTitle.get(lang),
-            doneLabel = MadadStrings.doneButton.get(lang),
-            items = areas.map {
-                val nm = if (lang == AppLanguage.UR) it.nameUr else it.nameEn
-                it.id to "$nm • ${com.example.core.LocationHelper.cityDisplayName(it.city, lang)}"
-            },
+        ProviderCoverageAreaMultiSelectSheet(
+            lang = lang,
+            areas = areas,
             selectedIds = selectedAreaIds.toSet(),
             onToggle = { id ->
-                selectedAreaIds = if (id in selectedAreaIds) {
-                    selectedAreaIds - id
-                } else {
-                    (selectedAreaIds + id).take(20)
+                selectedAreaIds = listOf(id)
+                localError = null
+                showAreasSheet = false
+            },
+            onAddAreaFromLocation = { areaId ->
+                if (areaId.isNotBlank()) {
+                    selectedAreaIds = listOf(areaId)
+                    localError = null
+                    showAreasSheet = false
+                }
+            },
+            onOpenMapPicker = {
+                showAreasSheet = false
+                showProviderMapPicker = true
+            },
+            onCreateCustomArea = onCreateCustomArea,
+            onDismiss = { showAreasSheet = false }
+        )
+    }
+
+    if (showProviderMapPicker) {
+        val anchorCoords = LocationHelper.coordsForArea(
+            selectedAreaIds.firstOrNull() ?: defaultAreaId.ifBlank { null }
+        )
+        InAppMapPickerDialog(
+            lang = lang,
+            initialLat = anchorCoords.lat,
+            initialLng = anchorCoords.lng,
+            initialZoom = 12,
+            onDismiss = {
+                showProviderMapPicker = false
+                showAreasSheet = true
+            },
+            onConfirmLocation = { pickedAreaId, _, _, _, _ ->
+                if (pickedAreaId.isNotBlank()) {
+                    selectedAreaIds = listOf(pickedAreaId)
                 }
                 localError = null
-            },
-            onDismiss = { showAreasSheet = false }
+                showProviderMapPicker = false
+            }
         )
     }
 
@@ -962,13 +1055,19 @@ private fun SelectorPillField(
     text: String,
     hasSelection: Boolean,
     onClick: () -> Unit,
+    enabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     Surface(
-        onClick = onClick,
+        onClick = { if (enabled) onClick() },
+        enabled = enabled,
         shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)),
+        color = if (enabled) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        border = BorderStroke(
+            1.dp,
+            if (enabled) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+            else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+        ),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
@@ -992,70 +1091,622 @@ private fun SelectorPillField(
                 modifier = Modifier.weight(1f)
             )
             Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
+                imageVector = if (enabled) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.Lock,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(if (enabled) 24.dp else 18.dp)
             )
+        }
+    }
+}
+
+private val CUSTOM_CATEGORY_ICON_OPTIONS = listOf(
+    "work",
+    "engineering",
+    "solar_power",
+    "handyman",
+    "build",
+    "bolt",
+    "plumbing",
+    "camera",
+    "computer",
+    "local_shipping",
+    "design_services"
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ProviderCategoryMultiSelectSheet(
+    lang: AppLanguage,
+    categories: List<ServiceCategory>,
+    selectedIds: Set<String>,
+    startInAddMode: Boolean,
+    onToggle: (String) -> Unit,
+    onCreateCategory: suspend (nameEn: String, nameUr: String, iconKey: String) -> Result<ServiceCategory>,
+    onDismiss: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var searchQuery by remember { mutableStateOf("") }
+    var showCreateForm by remember { mutableStateOf(startInAddMode) }
+    var newNameEn by remember { mutableStateOf("") }
+    var newNameUr by remember { mutableStateOf("") }
+    var newIconKey by remember { mutableStateOf("work") }
+    var createBusy by remember { mutableStateOf(false) }
+    var createError by remember { mutableStateOf<String?>(null) }
+
+    val baseItems = remember(categories, lang) {
+        val mapped = categories.map {
+            Triple(
+                it.id,
+                if (lang == AppLanguage.UR) it.nameUr else it.nameEn,
+                "${it.nameEn} ${it.nameUr} ${it.id}".lowercase()
+            )
+        }
+        if (categories.any { it.id.equals("other", ignoreCase = true) }) {
+            mapped
+        } else {
+            mapped + Triple(
+                "other",
+                MadadStrings.professionOtherOption.get(lang),
+                "other ${MadadStrings.professionOtherOption.get(lang)}".lowercase()
+            )
+        }
+    }
+
+    val filteredItems = remember(baseItems, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isBlank()) baseItems
+        else baseItems.filter { (_, _, tokens) -> tokens.contains(q) }
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = MadadStrings.professionPickerTitle.get(lang),
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(
+                    onClick = {
+                        showCreateForm = !showCreateForm
+                        createError = null
+                    },
+                    shape = RoundedCornerShape(18.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("provider_add_category_toggle_btn")
+                ) {
+                    Icon(
+                        imageVector = if (showCreateForm) Icons.Outlined.Close else Icons.Outlined.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (showCreateForm) MadadStrings.cancelLinkBtn.get(lang) else MadadStrings.addNewCategoryBtn.get(lang),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+            }
+
+            if (showCreateForm) {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = BrandPrimary.copy(alpha = 0.06f)),
+                    border = BorderStroke(1.dp, BrandPrimary.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = MadadStrings.newCategoryTitle.get(lang),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = BrandPrimary
+                        )
+                        OutlinedTextField(
+                            value = newNameEn,
+                            onValueChange = {
+                                newNameEn = it.take(50)
+                                createError = null
+                            },
+                            singleLine = true,
+                            label = { Text(MadadStrings.newCategoryNameLabel.get(lang)) },
+                            placeholder = { Text(MadadStrings.newCategoryNameHint.get(lang)) },
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("provider_new_category_name_input")
+                        )
+                        OutlinedTextField(
+                            value = newNameUr,
+                            onValueChange = { newNameUr = it.take(50) },
+                            singleLine = true,
+                            label = { Text(MadadStrings.newCategoryUrduLabel.get(lang)) },
+                            placeholder = { Text(MadadStrings.newCategoryUrduHint.get(lang)) },
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("provider_new_category_ur_input")
+                        )
+                        Text(
+                            text = MadadStrings.newCategoryIconLabel.get(lang),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(CUSTOM_CATEGORY_ICON_OPTIONS, key = { it }) { iconKey ->
+                                val visual = categoryVisualFor(iconKey)
+                                val selected = newIconKey == iconKey
+                                Surface(
+                                    onClick = { newIconKey = iconKey },
+                                    shape = CircleShape,
+                                    color = if (selected) BrandPrimary else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) BrandPrimary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                                    ),
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("provider_new_category_icon_$iconKey")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = visual.icon,
+                                            contentDescription = iconKey,
+                                            tint = if (selected) Color.White else visual.accent,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (!createError.isNullOrBlank()) {
+                            Text(
+                                text = createError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        Button(
+                            enabled = !createBusy,
+                            onClick = {
+                                val cleanName = newNameEn.trim()
+                                if (cleanName.length < 2) {
+                                    createError = MadadStrings.invalidCategoryNameError.get(lang)
+                                    return@Button
+                                }
+                                createBusy = true
+                                createError = null
+                                scope.launch {
+                                    val res = onCreateCategory(cleanName, newNameUr.trim(), newIconKey)
+                                    createBusy = false
+                                    res.onSuccess {
+                                        newNameEn = ""
+                                        newNameUr = ""
+                                        showCreateForm = false
+                                    }.onFailure { err ->
+                                        createError = err.message ?: MadadStrings.invalidCategoryNameError.get(lang)
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(20.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("provider_new_category_save_btn")
+                        ) {
+                            if (createBusy) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else {
+                                Text(MadadStrings.addAndSelectCategoryBtn.get(lang))
+                            }
+                        }
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                singleLine = true,
+                shape = RoundedCornerShape(24.dp),
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Outlined.Close, contentDescription = MadadStrings.clearSearchDesc.get(lang))
+                        }
+                    }
+                },
+                placeholder = {
+                    Text(
+                        text = MadadStrings.searchCategoriesPlaceholder.get(lang),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("provider_category_search_input")
+            )
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 280.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (filteredItems.isEmpty()) {
+                    item(key = "empty_cats") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = MadadStrings.noMatchingCategoriesLabel.get(lang),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    newNameEn = searchQuery.trim().take(50)
+                                    showCreateForm = true
+                                },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Text(MadadStrings.addNewCategoryBtn.get(lang))
+                            }
+                        }
+                    }
+                } else {
+                    items(filteredItems, key = { it.first }) { (id, label, _) ->
+                        val checked = id in selectedIds
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onToggle(id) }
+                                .padding(vertical = 4.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { onToggle(id) },
+                                colors = CheckboxDefaults.colors(checkedColor = BrandPrimary)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontWeight = if (checked) FontWeight.Bold else FontWeight.Normal
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(24.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("provider_category_done_btn")
+            ) {
+                Text(MadadStrings.doneButton.get(lang))
+            }
+            Spacer(modifier = Modifier.height(8.dp))
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MultiSelectBottomSheet(
-    title: String,
-    doneLabel: String,
-    items: List<Pair<String, String>>,
+private fun ProviderCoverageAreaMultiSelectSheet(
+    lang: AppLanguage,
+    areas: List<MardanArea>,
     selectedIds: Set<String>,
     onToggle: (String) -> Unit,
+    onAddAreaFromLocation: (String) -> Unit,
+    onOpenMapPicker: () -> Unit,
+    onCreateCustomArea: (suspend (city: String, nameEn: String, nameUr: String) -> Result<MardanArea>)? = null,
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var searchQuery by remember { mutableStateOf("") }
+    var gpsBusy by remember { mutableStateOf(false) }
+    var gpsMessage by remember { mutableStateOf<String?>(null) }
+    var showAddAreaDialog by remember { mutableStateOf(false) }
+
+    fun detectGpsArea() {
+        gpsBusy = true
+        gpsMessage = MadadStrings.gpsDetectingLabel.get(lang)
+        scope.launch {
+            val res = LocationHelper.fetchCurrentMardanLocation(context)
+            gpsBusy = false
+            res.onSuccess { match ->
+                onAddAreaFromLocation(match.areaId)
+                gpsMessage = match.resolvedAddress
+            }.onFailure { err ->
+                gpsMessage = err.message ?: MadadStrings.gpsPermissionDeniedNote.get(lang)
+            }
+        }
+    }
+
+    val permLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val granted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            detectGpsArea()
+        } else {
+            gpsMessage = MadadStrings.gpsPermissionDeniedNote.get(lang)
+        }
+    }
+
+    val filteredAreas = remember(areas, searchQuery) {
+        if (searchQuery.isBlank()) areas
+        else areas.filter { LocationHelper.areaMatchesQuery(it, searchQuery) }
+    }
+
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 10.dp)
+                .imePadding()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = title,
+                text = MadadStrings.areaPickerMultiTitle.get(lang),
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
             )
-            Spacer(modifier = Modifier.height(10.dp))
-            items.forEach { (id, label) ->
-                val checked = id in selectedIds
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onToggle(id) }
-                        .padding(vertical = 6.dp, horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Checkbox(
-                        checked = checked,
-                        onCheckedChange = { onToggle(id) },
-                        colors = CheckboxDefaults.colors(checkedColor = BrandPrimary)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                singleLine = true,
+                shape = RoundedCornerShape(24.dp),
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Outlined.Close, contentDescription = MadadStrings.clearSearchDesc.get(lang))
+                        }
+                    }
+                },
+                placeholder = {
                     Text(
-                        text = label,
-                        style = MaterialTheme.typography.bodyLarge
+                        text = MadadStrings.searchAreaPlaceholder.get(lang),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("provider_area_search_input")
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    enabled = !gpsBusy,
+                    onClick = {
+                        if (LocationHelper.hasLocationPermission(context)) {
+                            detectGpsArea()
+                        } else {
+                            permLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                            )
+                        }
+                    },
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("provider_area_gps_btn")
+                ) {
+                    if (gpsBusy) {
+                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                    } else {
+                        Icon(Icons.Outlined.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = MadadStrings.useGpsNearestAreaBtn.get(lang),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                OutlinedButton(
+                    onClick = onOpenMapPicker,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("provider_area_map_btn")
+                ) {
+                    Icon(Icons.Outlined.Map, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = MadadStrings.pickOnMapBtn.get(lang),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(10.dp))
+
+            if (!gpsMessage.isNullOrBlank()) {
+                Text(
+                    text = gpsMessage.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = BrandSecondary
+                )
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 280.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (filteredAreas.isEmpty()) {
+                    item(key = "empty_provider_areas") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = MadadStrings.noMatchingLocationsLabel.get(lang),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            OutlinedButton(
+                                onClick = onOpenMapPicker,
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Text(MadadStrings.searchOnMapActionLabel.get(lang))
+                            }
+                            if (onCreateCustomArea != null) {
+                                Button(
+                                    onClick = { showAddAreaDialog = true },
+                                    colors = ButtonDefaults.buttonColors(containerColor = BrandSecondary),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("provider_empty_add_area_btn")
+                                ) {
+                                    Text(if (lang == AppLanguage.UR) "اپنا علاقہ شامل کریں" else "+ Add Custom Area")
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    items(filteredAreas, key = { it.id }) { area ->
+                        val checked = area.id in selectedIds
+                        val areaName = area.localizedName(lang)
+                        val cityLabel = LocationHelper.cityDisplayName(area.city, lang)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onToggle(area.id) }
+                                .padding(vertical = 4.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = checked,
+                                onClick = { onToggle(area.id) },
+                                colors = RadioButtonDefaults.colors(selectedColor = BrandPrimary)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = areaName,
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontWeight = if (checked) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                )
+                                Text(
+                                    text = cityLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (onCreateCustomArea != null) {
+                OutlinedButton(
+                    onClick = { showAddAreaDialog = true },
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, BrandSecondary.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("provider_add_custom_area_btn")
+                ) {
+                    Text(
+                        text = if (lang == AppLanguage.UR) "+ نیا علاقہ شامل کریں" else "+ Add Custom Area",
+                        color = BrandSecondary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
             Button(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(24.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("provider_area_done_btn")
             ) {
-                Text(doneLabel)
+                Text(MadadStrings.doneButton.get(lang))
             }
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(8.dp))
         }
+    }
+
+    if (showAddAreaDialog && onCreateCustomArea != null) {
+        com.example.ui.home.AddCustomAreaDialog(
+            lang = lang,
+            initialAreaName = searchQuery.trim(),
+            onCreateCustomArea = onCreateCustomArea,
+            onCreated = { created ->
+                showAddAreaDialog = false
+                onAddAreaFromLocation(created.id)
+            },
+            onDismiss = { showAddAreaDialog = false }
+        )
     }
 }
 
@@ -1132,6 +1783,7 @@ fun ProviderVerificationScreen(
 
     val status = VerificationStatus.fromRaw(provider?.verificationStatus)
     val alreadySubmitted = status == VerificationStatus.PENDING || status == VerificationStatus.VERIFIED
+    val isIdentityLocked = alreadySubmitted || savedMaskedCnic.isNotBlank()
 
     SoftAuthWaveBackground(darkMode = darkMode) {
         Scaffold(
@@ -1273,7 +1925,82 @@ fun ProviderVerificationScreen(
                         textAlign = TextAlign.Center
                     )
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    if (alreadySubmitted) {
+                        val isVerified = status == VerificationStatus.VERIFIED
+                        val accent = if (isVerified) BrandSecondary else BrandPrimary
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = accent.copy(alpha = 0.10f),
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.30f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag(if (isVerified) "kyc_verified_banner" else "kyc_waiting_approval_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = accent.copy(alpha = 0.16f),
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (isVerified) Icons.Rounded.VerifiedUser else Icons.Outlined.Schedule,
+                                            contentDescription = null,
+                                            tint = accent,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = if (isVerified) {
+                                            MadadStrings.kycVerifiedLockedTitle.get(lang)
+                                        } else {
+                                            MadadStrings.kycWaitingApprovalTitle.get(lang)
+                                        },
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = accent
+                                    )
+                                    Text(
+                                        text = if (isVerified) {
+                                            MadadStrings.kycVerifiedLockedBody.get(lang)
+                                        } else {
+                                            MadadStrings.kycWaitingApprovalBody.get(lang)
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+                    } else if ((status == VerificationStatus.REJECTED || status == VerificationStatus.MORE_INFO_NEEDED) &&
+                        !provider?.verificationNote.isNullOrBlank()
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = provider?.verificationNote.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+                    }
 
                     // Mandatory CNIC Number & Date of Birth card
                     Card(
@@ -1287,42 +2014,92 @@ fun ProviderVerificationScreen(
                             val kycFieldColors = OutlinedTextFieldDefaults.colors(
                                 focusedContainerColor = MaterialTheme.colorScheme.surface,
                                 unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                                disabledBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                                disabledLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 focusedBorderColor = BrandPrimary,
                                 unfocusedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
                             )
                             FieldSectionLabel(MadadStrings.cnicNumberLabel.get(lang))
-                            OutlinedTextField(
-                                value = cnicDigits,
-                                onValueChange = {
-                                    cnicDigits = ProviderCredentialStore.normalizeCnicDigits(it)
-                                    localError = null
-                                },
-                                singleLine = true,
-                                shape = RoundedCornerShape(28.dp),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                visualTransformation = CnicVisualTransformation,
-                                leadingIcon = { Icon(Icons.Outlined.Badge, contentDescription = null) },
-                                placeholder = {
-                                    Text(savedMaskedCnic.ifBlank { MadadStrings.cnicPlaceholder.get(lang) })
-                                },
-                                colors = kycFieldColors,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("kyc_cnic_number_input")
-                            )
+                            if (isIdentityLocked) {
+                                OutlinedTextField(
+                                    value = savedMaskedCnic.ifBlank { MadadStrings.kycSubmittedLockedChip.get(lang) },
+                                    onValueChange = {},
+                                    enabled = false,
+                                    readOnly = true,
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(28.dp),
+                                    leadingIcon = { Icon(Icons.Outlined.Badge, contentDescription = null) },
+                                    trailingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Lock,
+                                            contentDescription = MadadStrings.kycSubmittedLockedChip.get(lang),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    colors = kycFieldColors,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("kyc_cnic_locked_field")
+                                )
+                            } else {
+                                OutlinedTextField(
+                                    value = cnicDigits,
+                                    onValueChange = {
+                                        cnicDigits = ProviderCredentialStore.normalizeCnicDigits(it)
+                                        localError = null
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(28.dp),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    visualTransformation = CnicVisualTransformation,
+                                    leadingIcon = { Icon(Icons.Outlined.Badge, contentDescription = null) },
+                                    placeholder = {
+                                        Text(MadadStrings.cnicPlaceholder.get(lang))
+                                    },
+                                    colors = kycFieldColors,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("kyc_cnic_number_input")
+                                )
+                            }
                             Spacer(modifier = Modifier.height(10.dp))
                             FieldSectionLabel(MadadStrings.dobLabel.get(lang))
                             SelectorPillField(
                                 icon = Icons.Outlined.CalendarToday,
                                 text = if (dobIso.isNotBlank()) {
                                     ProviderCredentialStore.formatDobDisplay(dobIso)
+                                } else if (isIdentityLocked) {
+                                    MadadStrings.kycSubmittedLockedChip.get(lang)
                                 } else {
                                     MadadStrings.dobPlaceholder.get(lang)
                                 },
-                                hasSelection = dobIso.isNotBlank(),
-                                onClick = { showDobPicker = true },
+                                hasSelection = dobIso.isNotBlank() || isIdentityLocked,
+                                enabled = !isIdentityLocked,
+                                onClick = { if (!isIdentityLocked) showDobPicker = true },
                                 modifier = Modifier.testTag("kyc_dob_picker")
                             )
+                            if (isIdentityLocked) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = MadadStrings.kycIdentityLockedNote.get(lang),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -1342,10 +2119,13 @@ fun ProviderVerificationScreen(
                                 subtitle = MadadStrings.stepUploadCnicSubtitle.get(lang),
                                 pickedUriString = cnicUri,
                                 lang = lang,
+                                isLocked = alreadySubmitted,
                                 onPickClick = {
-                                    pickCnicLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
+                                    if (!alreadySubmitted) {
+                                        pickCnicLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }
                                 },
                                 modifier = Modifier.testTag("kyc_step_cnic")
                             )
@@ -1361,10 +2141,13 @@ fun ProviderVerificationScreen(
                                 subtitle = MadadStrings.stepProfilePhotoSubtitle.get(lang),
                                 pickedUriString = selfieUri,
                                 lang = lang,
+                                isLocked = alreadySubmitted,
                                 onPickClick = {
-                                    pickSelfieLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
+                                    if (!alreadySubmitted) {
+                                        pickSelfieLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }
                                 },
                                 modifier = Modifier.testTag("kyc_step_selfie")
                             )
@@ -1380,10 +2163,13 @@ fun ProviderVerificationScreen(
                                 subtitle = MadadStrings.stepWorkProofSubtitle.get(lang),
                                 pickedUriString = workProofUri,
                                 lang = lang,
+                                isLocked = alreadySubmitted,
                                 onPickClick = {
-                                    pickWorkProofLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
+                                    if (!alreadySubmitted) {
+                                        pickWorkProofLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }
                                 },
                                 modifier = Modifier.testTag("kyc_step_work_proof")
                             )
@@ -1395,11 +2181,14 @@ fun ProviderVerificationScreen(
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.Top
                             ) {
                                 StepNumberBadge(4, completed = status == VerificationStatus.VERIFIED)
                                 Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
                                     Text(
                                         text = MadadStrings.stepVerificationReviewTitle.get(lang),
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
@@ -1409,36 +2198,43 @@ fun ProviderVerificationScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    Spacer(modifier = Modifier.height(4.dp))
                                     val statusLabel = when (status) {
                                         VerificationStatus.VERIFIED -> MadadStrings.statusVerified.get(lang)
-                                        VerificationStatus.PENDING -> MadadStrings.statusPendingReview.get(lang)
+                                        VerificationStatus.PENDING -> MadadStrings.kycWaitingApprovalTitle.get(lang)
                                         VerificationStatus.REJECTED,
                                         VerificationStatus.MORE_INFO_NEEDED -> MadadStrings.statusRejected.get(lang)
                                         VerificationStatus.UNVERIFIED -> MadadStrings.statusUnverified.get(lang)
                                     }
+                                    val badgeAccent = if (status == VerificationStatus.VERIFIED) BrandSecondary else BrandPrimary
                                     Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = if (status == VerificationStatus.VERIFIED) {
-                                            BrandSecondary.copy(alpha = 0.14f)
-                                        } else {
-                                            BrandPrimary.copy(alpha = 0.12f)
-                                        }
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = badgeAccent.copy(alpha = 0.12f),
+                                        border = BorderStroke(1.dp, badgeAccent.copy(alpha = 0.25f))
                                     ) {
                                         Text(
                                             text = statusLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (status == VerificationStatus.VERIFIED) BrandSecondary else BrandPrimary,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = badgeAccent,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                         )
                                     }
                                     if (provider?.kycDocRef?.startsWith("media:") == true) {
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = MadadStrings.cloudEncryptedSavedChip.get(lang),
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = BrandSecondary
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CheckCircle,
+                                                contentDescription = null,
+                                                tint = BrandSecondary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = MadadStrings.cloudEncryptedSavedChip.get(lang),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = BrandSecondary
+                                            )
+                                        }
                                     }
                                 }
                                 Spacer(modifier = Modifier.width(10.dp))
@@ -1476,23 +2272,70 @@ fun ProviderVerificationScreen(
 
                     Spacer(modifier = Modifier.height(18.dp))
 
-                    GradientPillButton(
-                        text = if (alreadySubmitted) {
-                            MadadStrings.continueToDashboardCta.get(lang)
-                        } else {
-                            MadadStrings.submitForVerificationCta.get(lang)
-                        },
-                        isLoading = isBusy,
-                        onClick = {
-                            if (alreadySubmitted) {
-                                onContinueToDashboard()
-                            } else {
+                    if (status == VerificationStatus.PENDING) {
+                        Surface(
+                            shape = RoundedCornerShape(28.dp),
+                            color = BrandPrimary.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, BrandPrimary.copy(alpha = 0.30f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .testTag("kyc_waiting_approval_status")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Schedule,
+                                    contentDescription = null,
+                                    tint = BrandPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = MadadStrings.kycWaitingApprovalTitle.get(lang),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = BrandPrimary
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = onContinueToDashboard,
+                            shape = RoundedCornerShape(28.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("kyc_go_dashboard_button")
+                        ) {
+                            Text(
+                                text = MadadStrings.continueToDashboardCta.get(lang),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = BrandPrimary
+                            )
+                        }
+                    } else if (status == VerificationStatus.VERIFIED) {
+                        GradientPillButton(
+                            text = MadadStrings.continueToDashboardCta.get(lang),
+                            isLoading = false,
+                            onClick = onContinueToDashboard,
+                            modifier = Modifier.testTag("kyc_go_dashboard_button")
+                        )
+                    } else {
+                        GradientPillButton(
+                            text = MadadStrings.submitForVerificationCta.get(lang),
+                            isLoading = isBusy,
+                            onClick = {
                                 val hasValidCnic = ProviderCredentialStore.isValidCnic(cnicDigits) || savedMaskedCnic.isNotBlank()
-                                val hasValidDob = ProviderCredentialStore.isValidAdultDobIso(dobIso)
+                                val hasValidDob = ProviderCredentialStore.isValidAdultDobIso(dobIso) || isIdentityLocked
                                 if (!hasValidCnic || !hasValidDob || cnicUri == null || selfieUri == null) {
                                     localError = MadadStrings.kycIdentityRequiredError.get(lang)
                                 } else {
-                                    if (cnicDigits.isNotBlank() && providerUid.isNotBlank()) {
+                                    if (!isIdentityLocked && cnicDigits.isNotBlank() && providerUid.isNotBlank()) {
                                         scope.launch {
                                             ProviderCredentialStore.updateKycIdentityForUid(
                                                 context = context,
@@ -1509,12 +2352,12 @@ fun ProviderVerificationScreen(
                                         workProofUri?.let { Uri.parse(it) }
                                     )
                                 }
-                            }
-                        },
-                        modifier = Modifier.testTag("kyc_submit_button")
-                    )
+                            },
+                            modifier = Modifier.testTag("kyc_submit_button")
+                        )
+                    }
 
-                    if (showDobPicker) {
+                    if (showDobPicker && !isIdentityLocked) {
                         AdultDobPickerDialog(
                             lang = lang,
                             initialDobIso = dobIso,
@@ -1615,6 +2458,7 @@ private fun KycDocumentStepRow(
     subtitle: String,
     pickedUriString: String?,
     lang: AppLanguage,
+    isLocked: Boolean = false,
     onPickClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1624,16 +2468,19 @@ private fun KycDocumentStepRow(
             decodeThumbnailFromUri(context, Uri.parse(uriStr))
         }
     }
+    val completed = isLocked || pickedUriString != null
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .clickable(role = Role.Button, onClick = onPickClick)
+            .then(
+                if (isLocked) Modifier else Modifier.clickable(role = Role.Button, onClick = onPickClick)
+            )
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        StepNumberBadge(stepNumber, completed = pickedUriString != null)
+        StepNumberBadge(stepNumber, completed = completed)
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -1645,25 +2492,25 @@ private fun KycDocumentStepRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.height(3.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = if (pickedUriString != null) {
-                    MadadStrings.attachedBadge.get(lang)
-                } else {
-                    MadadStrings.tapToPickPhoto.get(lang)
+                text = when {
+                    isLocked -> MadadStrings.kycSubmittedLockedChip.get(lang)
+                    pickedUriString != null -> MadadStrings.attachedBadge.get(lang)
+                    else -> MadadStrings.tapToPickPhoto.get(lang)
                 },
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = if (pickedUriString != null) BrandSecondary else BrandPrimary
+                color = if (completed) BrandSecondary else BrandPrimary
             )
         }
         Spacer(modifier = Modifier.width(10.dp))
         Box(modifier = Modifier.size(width = 64.dp, height = 46.dp)) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
+                color = if (isLocked) BrandSecondary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant,
                 border = BorderStroke(
                     1.dp,
-                    if (pickedUriString != null) BrandSecondary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                    if (completed) BrandSecondary.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
                 ),
                 modifier = Modifier.fillMaxSize()
             ) {
@@ -1678,15 +2525,15 @@ private fun KycDocumentStepRow(
                 } else {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Rounded.AddPhotoAlternate,
-                            contentDescription = title,
-                            tint = BrandPrimary,
+                            imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.AddPhotoAlternate,
+                            contentDescription = if (isLocked) MadadStrings.kycSubmittedLockedChip.get(lang) else title,
+                            tint = if (isLocked) BrandSecondary else BrandPrimary,
                             modifier = Modifier.size(22.dp)
                         )
                     }
                 }
             }
-            if (pickedUriString != null) {
+            if (pickedUriString != null || isLocked) {
                 Icon(
                     imageVector = Icons.Rounded.CheckCircle,
                     contentDescription = MadadStrings.attachedBadge.get(lang),

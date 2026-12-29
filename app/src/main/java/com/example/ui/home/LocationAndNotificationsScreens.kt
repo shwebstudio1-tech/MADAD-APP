@@ -50,9 +50,11 @@ import androidx.compose.material.icons.outlined.Park
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -122,6 +124,7 @@ fun LocationSelectionScreen(
     lastGpsLng: Double = 0.0,
     lastGpsAddress: String = "",
     onSaveGpsLocation: (areaId: String, lat: Double, lng: Double, address: String) -> Unit = { _, _, _, _ -> },
+    onCreateCustomArea: (suspend (city: String, nameEn: String, nameUr: String) -> Result<MardanArea>)? = null,
     onBack: () -> Unit,
     onConfirmLocation: (areaId: String) -> Unit,
     modifier: Modifier = Modifier
@@ -142,6 +145,9 @@ fun LocationSelectionScreen(
     var gpsLng by rememberSaveable { mutableDoubleStateOf(lastGpsLng) }
     var gpsAddress by rememberSaveable { mutableStateOf(lastGpsAddress) }
     var showInAppMapPicker by rememberSaveable { mutableStateOf(false) }
+    var initialMapSearchQuery by rememberSaveable { mutableStateOf("") }
+    var showAddAreaDialog by rememberSaveable { mutableStateOf(false) }
+    var addedAreaError by remember { mutableStateOf<String?>(null) }
 
     val availableCities = remember(areas) {
         val fromAreas = areas.map { it.city }.filter { it.isNotBlank() }.distinct()
@@ -195,34 +201,27 @@ fun LocationSelectionScreen(
         }
     }
 
-    val filteredAreas = remember(areas, selectedCityFilter, searchQuery) {
-        val rawQ = searchQuery.trim().lowercase()
-        val normalizedQ = when (rawQ) {
-            "pindi" -> "rawalpindi"
-            "isb" -> "islamabad"
-            "lhr" -> "lahore"
-            "khi" -> "karachi"
-            "psh", "pesh" -> "peshawar"
-            "fsd" -> "faisalabad"
-            "mux" -> "multan"
-            "hyd" -> "hyderabad"
-            else -> rawQ
-        }
+    val cityFilteredAreas = remember(areas, selectedCityFilter, searchQuery) {
         areas.filter { area ->
             val cityMatch = selectedCityFilter.isBlank() ||
                 area.city.equals(selectedCityFilter, ignoreCase = true)
-            val textMatch = normalizedQ.isBlank() ||
-                area.nameEn.lowercase().contains(normalizedQ) ||
-                area.nameUr.lowercase().contains(normalizedQ) ||
-                area.city.lowercase().contains(normalizedQ) ||
-                LocationHelper.cityDisplayName(area.city, AppLanguage.UR).contains(rawQ)
-            cityMatch && textMatch
+            cityMatch && LocationHelper.areaMatchesQuery(area, searchQuery)
+        }
+    }
+    val widenedToAllCities = remember(cityFilteredAreas, selectedCityFilter, searchQuery) {
+        searchQuery.isNotBlank() && selectedCityFilter.isNotBlank() && cityFilteredAreas.isEmpty()
+    }
+    val filteredAreas = remember(areas, cityFilteredAreas, widenedToAllCities, searchQuery) {
+        if (widenedToAllCities) {
+            areas.filter { LocationHelper.areaMatchesQuery(it, searchQuery) }
+        } else {
+            cityFilteredAreas
         }
     }
 
     val activeArea = areas.firstOrNull { it.id == draftAreaId }
     val activeLabel = activeArea?.let {
-        val areaName = if (lang == AppLanguage.UR) it.nameUr else it.nameEn
+        val areaName = it.localizedName(lang)
         val cityName = LocationHelper.cityDisplayName(it.city, lang)
         "$areaName, $cityName"
     } ?: if (selectedCityFilter.isNotBlank()) {
@@ -484,7 +483,10 @@ fun LocationSelectionScreen(
                                     )
                                 }
                                 OutlinedButton(
-                                    onClick = { showInAppMapPicker = true },
+                                    onClick = {
+                                        initialMapSearchQuery = ""
+                                        showInAppMapPicker = true
+                                    },
                                     shape = RoundedCornerShape(20.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                     border = BorderStroke(1.dp, BrandSecondary.copy(alpha = 0.65f)),
@@ -622,56 +624,153 @@ fun LocationSelectionScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (selectedCityFilter.isNotBlank()) {
-                                "${LocationHelper.cityDisplayName(selectedCityFilter, lang)} • ${if (lang == AppLanguage.UR) "علاقے" else "Areas"}"
-                            } else {
-                                MadadStrings.popularAreasTitle.get(lang)
+                            text = when {
+                                widenedToAllCities -> MadadStrings.showingAllCitiesMatchesNote.get(lang)
+                                selectedCityFilter.isNotBlank() ->
+                                    "${LocationHelper.cityDisplayName(selectedCityFilter, lang)} • ${if (lang == AppLanguage.UR) "علاقے" else "Areas"}"
+                                else -> MadadStrings.popularAreasTitle.get(lang)
                             },
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onBackground,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        TextButton(
-                            onClick = {
-                                selectedCityFilter = ""
-                                draftAreaId = ""
-                            },
-                            modifier = Modifier.testTag("location_all_areas_btn")
-                        ) {
-                            Text(
-                                text = MadadStrings.allMardanAreas.get(lang),
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = if (draftAreaId.isBlank()) BrandSecondary else BrandPrimary
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (onCreateCustomArea != null) {
+                                TextButton(
+                                    onClick = {
+                                        addedAreaError = null
+                                        showAddAreaDialog = true
+                                    },
+                                    modifier = Modifier.testTag("location_add_area_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(2.dp))
+                                    Text(
+                                        text = if (lang == AppLanguage.UR) "نیا علاقہ" else "Add Area",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = BrandSecondary
+                                    )
+                                }
+                            }
+                            TextButton(
+                                onClick = {
+                                    selectedCityFilter = ""
+                                    draftAreaId = ""
+                                },
+                                modifier = Modifier.testTag("location_all_areas_btn")
+                            ) {
+                                Text(
+                                    text = MadadStrings.allMardanAreas.get(lang),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = if (draftAreaId.isBlank()) BrandSecondary else BrandPrimary
+                                )
+                            }
                         }
                     }
                 }
 
-                // 3-Column Popular Area Cards
-                val rows = filteredAreas.chunked(3)
-                items(rows) { rowItems ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        rowItems.forEach { area ->
-                            val isSelected = draftAreaId == area.id
-                            AreaGridCard(
-                                area = area,
-                                lang = lang,
-                                selected = isSelected,
-                                showCityTag = selectedCityFilter.isBlank(),
-                                onClick = {
-                                    draftAreaId = area.id
-                                    gpsLat = 0.0
-                                    gpsLng = 0.0
-                                    gpsAddress = ""
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
+                if (filteredAreas.isEmpty()) {
+                    item(key = "empty_location_search") {
+                        Card(
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = MadadStrings.noMatchingLocationsLabel.get(lang),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        initialMapSearchQuery = searchQuery.trim()
+                                        showInAppMapPicker = true
+                                    },
+                                    shape = RoundedCornerShape(20.dp),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("location_search_on_map_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Map,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (searchQuery.isNotBlank()) {
+                                            "${MadadStrings.searchOnMapActionLabel.get(lang)}: \"${searchQuery.trim()}\""
+                                        } else {
+                                            MadadStrings.searchOnMapActionLabel.get(lang)
+                                        }
+                                    )
+                                }
+                                if (onCreateCustomArea != null) {
+                                    Button(
+                                        onClick = {
+                                            addedAreaError = null
+                                            showAddAreaDialog = true
+                                        },
+                                        shape = RoundedCornerShape(20.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = BrandSecondary),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("location_empty_add_area_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = if (lang == AppLanguage.UR) "اپنا علاقہ شامل کریں" else "Add Custom Area"
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        repeat(3 - rowItems.size) {
-                            Spacer(modifier = Modifier.weight(1f))
+                    }
+                } else {
+                    // 3-Column Popular Area Cards
+                    val rows = filteredAreas.chunked(3)
+                    items(rows) { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowItems.forEach { area ->
+                                val isSelected = draftAreaId == area.id
+                                AreaGridCard(
+                                    area = area,
+                                    lang = lang,
+                                    selected = isSelected,
+                                    showCityTag = selectedCityFilter.isBlank() || widenedToAllCities,
+                                    onClick = {
+                                        draftAreaId = area.id
+                                        selectedCityFilter = area.city
+                                        gpsLat = 0.0
+                                        gpsLng = 0.0
+                                        gpsAddress = ""
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            repeat(3 - rowItems.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
                         }
                     }
                 }
@@ -699,7 +798,11 @@ fun LocationSelectionScreen(
             initialLat = startLat,
             initialLng = startLng,
             initialZoom = startZoom,
-            onDismiss = { showInAppMapPicker = false },
+            initialSearchQuery = initialMapSearchQuery,
+            onDismiss = {
+                initialMapSearchQuery = ""
+                showInAppMapPicker = false
+            },
             onConfirmLocation = { pickedAreaId, pickedCity, pickedLat, pickedLng, pickedAddress ->
                 draftAreaId = pickedAreaId
                 selectedCityFilter = pickedCity
@@ -707,11 +810,201 @@ fun LocationSelectionScreen(
                 gpsLng = pickedLng
                 gpsAddress = pickedAddress
                 gpsStatusNote = pickedAddress
+                initialMapSearchQuery = ""
                 showInAppMapPicker = false
                 onSaveGpsLocation(pickedAreaId, pickedLat, pickedLng, pickedAddress)
             }
         )
     }
+
+    if (showAddAreaDialog && onCreateCustomArea != null) {
+        AddCustomAreaDialog(
+            lang = lang,
+            initialCity = selectedCityFilter.ifBlank { activeArea?.city.orEmpty() },
+            initialAreaName = searchQuery.trim(),
+            onCreateCustomArea = onCreateCustomArea,
+            onCreated = { created ->
+                draftAreaId = created.id
+                selectedCityFilter = created.city
+                searchQuery = ""
+                gpsLat = 0.0
+                gpsLng = 0.0
+                gpsAddress = ""
+                showAddAreaDialog = false
+            },
+            onDismiss = { showAddAreaDialog = false }
+        )
+    }
+}
+
+@Composable
+fun AddCustomAreaDialog(
+    lang: AppLanguage,
+    initialCity: String = "",
+    initialAreaName: String = "",
+    onCreateCustomArea: suspend (city: String, nameEn: String, nameUr: String) -> Result<MardanArea>,
+    onCreated: (MardanArea) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val isUrdu = lang == AppLanguage.UR
+    val scope = rememberCoroutineScope()
+    var cityInput by rememberSaveable { mutableStateOf(initialCity.ifBlank { "Islamabad" }) }
+    var nameEnInput by rememberSaveable { mutableStateOf(initialAreaName) }
+    var nameUrInput by rememberSaveable { mutableStateOf("") }
+    var isSaving by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val quickCities = remember {
+        LocationHelper.PAKISTAN_CITIES.map { it.cityKey }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        title = {
+            Text(
+                text = if (isUrdu) "نیا علاقہ شامل کریں" else "Add Custom Area",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = if (isUrdu) {
+                        "اگر آپ کا شہر یا علاقہ فہرست میں نہیں ہے تو یہاں شامل کریں۔"
+                    } else {
+                        "If your city or neighbourhood isn't listed yet, add it here."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(quickCities, key = { "dlg_city_$it" }) { cityKey ->
+                        val selected = cityInput.equals(cityKey, ignoreCase = true)
+                        Surface(
+                            onClick = { cityInput = cityKey },
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (selected) BrandPrimary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Text(
+                                text = LocationHelper.cityDisplayName(cityKey, lang),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = cityInput,
+                    onValueChange = {
+                        cityInput = it
+                        errorMsg = null
+                    },
+                    label = { Text(if (isUrdu) "شہر کا نام" else "City") },
+                    placeholder = { Text("e.g. Islamabad, Lahore, Swabi") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("custom_area_city_input")
+                )
+
+                OutlinedTextField(
+                    value = nameEnInput,
+                    onValueChange = {
+                        nameEnInput = it
+                        errorMsg = null
+                    },
+                    label = { Text(if (isUrdu) "علاقے کا نام (انگریزی)" else "Area / Sector Name") },
+                    placeholder = { Text("e.g. F-10 Markaz, Gulshan Block 4") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("custom_area_name_en_input")
+                )
+
+                OutlinedTextField(
+                    value = nameUrInput,
+                    onValueChange = { nameUrInput = it },
+                    label = { Text(if (isUrdu) "علاقے کا نام اردو (اختیاری)" else "Urdu Name (Optional)") },
+                    placeholder = { Text("ایف ٹین مرکز") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("custom_area_name_ur_input")
+                )
+
+                if (!errorMsg.isNullOrBlank()) {
+                    Text(
+                        text = errorMsg.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isSaving,
+                onClick = {
+                    val cleanCity = cityInput.trim()
+                    val cleanEn = nameEnInput.trim()
+                    if (cleanCity.length < 2) {
+                        errorMsg = if (isUrdu) "شہر کا نام لکھیں" else "Please enter a valid city name."
+                        return@Button
+                    }
+                    if (cleanEn.length < 2) {
+                        errorMsg = if (isUrdu) "علاقے کا نام کم از کم 2 حروف کا ہو" else "Area name must be at least 2 characters."
+                        return@Button
+                    }
+                    isSaving = true
+                    errorMsg = null
+                    scope.launch {
+                        val res = onCreateCustomArea(cleanCity, cleanEn, nameUrInput.trim())
+                        isSaving = false
+                        res.onSuccess { created ->
+                            onCreated(created)
+                        }.onFailure { err ->
+                            errorMsg = err.message ?: if (isUrdu) "علاقہ محفوظ نہ ہو سکا، سائن ان چیک کریں" else "Could not save area. Please make sure you're signed in."
+                        }
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("custom_area_save_btn")
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(if (isUrdu) "شامل کریں" else "Save Area")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !isSaving,
+                onClick = onDismiss,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("custom_area_cancel_btn")
+            ) {
+                Text(if (isUrdu) "منسوخ" else "Cancel")
+            }
+        }
+    )
 }
 
 @Composable
@@ -724,7 +1017,7 @@ private fun AreaGridCard(
     modifier: Modifier = Modifier
 ) {
     val visual = areaVisualFor(area.id)
-    val label = if (lang == AppLanguage.UR) area.nameUr else area.nameEn
+    val label = area.localizedName(lang)
 
     Surface(
         onClick = onClick,
@@ -1085,10 +1378,10 @@ fun NotificationsCenterScreen(
     val filtered = remember(notifications, selectedFilter) {
         when (selectedFilter) {
             "BOOKINGS" -> notifications.filter {
-                it.type.startsWith("BOOKING") || it.type.startsWith("NEW_MESSAGE") || it.type.startsWith("WITHDRAWAL")
+                it.type.startsWith("BOOKING") || it.type.startsWith("NEW_MESSAGE") || it.type == "DIRECT_CHAT_MESSAGE" || it.type.startsWith("WITHDRAWAL")
             }
             "OFFERS" -> notifications.filter {
-                !it.type.startsWith("BOOKING") && !it.type.startsWith("NEW_MESSAGE")
+                !it.type.startsWith("BOOKING") && !it.type.startsWith("NEW_MESSAGE") && it.type != "DIRECT_CHAT_MESSAGE"
             }
             else -> notifications
         }
@@ -1280,7 +1573,7 @@ fun NotificationsCenterScreen(
                         onClick = {
                             if (!notif.readFlag) onMarkRead(notif.id)
                             val rel = notif.relatedId
-                            if (!rel.isNullOrBlank() && (notif.type.startsWith("BOOKING") || notif.type == "NEW_MESSAGE")) {
+                            if (!rel.isNullOrBlank() && (notif.type.startsWith("BOOKING") || notif.type == "NEW_MESSAGE" || notif.type == "DIRECT_CHAT_MESSAGE")) {
                                 onOpenRelatedBooking(rel)
                             }
                         }

@@ -31,10 +31,16 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function isActiveAdminDoc() {
+      return exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true &&
+             get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin';
+    }
+
     function isAdmin() {
-      return isSignedIn() && (
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (request.auth.token.email == 'shwebstudio1@gmail.com' && request.auth.token.email_verified == true)
+      return isSignedIn() && request.auth.token.email_verified == true && (
+        isActiveAdminDoc() ||
+        request.auth.token.email == 'shwebstudio1@gmail.com'
       );
     }
 
@@ -46,8 +52,36 @@ service cloud.firestore {
       return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
     }
 
-    function isBoundedStringList(val, maxItems) {
-      return val is list && val.size() <= maxItems && (val.size() == 0 || val[0] is string);
+    function isOptionalNumber(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is int && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isStrItem(val, idx) {
+      return val.size() <= idx || (val[idx] is string && val[idx].size() >= 1 && val[idx].size() <= 64);
+    }
+
+    function isBoundedStringList10(val) {
+      return val is list && val.size() <= 10 &&
+             isStrItem(val, 0) && isStrItem(val, 1) && isStrItem(val, 2) &&
+             isStrItem(val, 3) && isStrItem(val, 4) && isStrItem(val, 5) &&
+             isStrItem(val, 6) && isStrItem(val, 7) && isStrItem(val, 8) &&
+             isStrItem(val, 9);
+    }
+
+    function isBoundedStringList20(val) {
+      return val is list && val.size() <= 20 &&
+             isStrItem(val, 0) && isStrItem(val, 1) && isStrItem(val, 2) &&
+             isStrItem(val, 3) && isStrItem(val, 4) && isStrItem(val, 5) &&
+             isStrItem(val, 6) && isStrItem(val, 7) && isStrItem(val, 8) &&
+             isStrItem(val, 9) && isStrItem(val, 10) && isStrItem(val, 11) &&
+             isStrItem(val, 12) && isStrItem(val, 13) && isStrItem(val, 14) &&
+             isStrItem(val, 15) && isStrItem(val, 16) && isStrItem(val, 17) &&
+             isStrItem(val, 18) && isStrItem(val, 19);
+    }
+
+    function isValidWorkingDays(val) {
+      return val is list && val.size() <= 7 &&
+             val.hasOnly(['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']);
     }
 
     // --- ENTITY VALIDATION BLUEPRINTS ---
@@ -59,7 +93,7 @@ service cloud.firestore {
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
              isOptionalString(data, 'email', 120) &&
              (!('phoneE164' in data) || isValidPhone(data.phoneE164)) &&
-             data.preferredLang in ['en', 'ur'] &&
+             data.preferredLang in ['en', 'ur', 'ps'] &&
              isOptionalString(data, 'selectedAreaId', 64) &&
              data.activeRole in ['customer', 'provider', 'admin'] &&
              data.providerEnabled is bool &&
@@ -73,10 +107,11 @@ service cloud.firestore {
 
     function isValidCategory(data) {
       return data.keys().hasAll(['slug', 'nameEn', 'nameUr', 'iconKey', 'sortOrder', 'active', 'createdAt', 'updatedAt']) &&
-             data.keys().hasOnly(['slug', 'nameEn', 'nameUr', 'iconKey', 'sortOrder', 'active', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['slug', 'nameEn', 'nameUr', 'namePs', 'iconKey', 'sortOrder', 'active', 'createdAt', 'updatedAt']) &&
              data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 40 &&
              data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 60 &&
              data.nameUr is string && data.nameUr.size() >= 1 && data.nameUr.size() <= 60 &&
+             isOptionalString(data, 'namePs', 60) &&
              data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 40 &&
              data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
              data.active is bool &&
@@ -86,10 +121,12 @@ service cloud.firestore {
 
     function isValidArea(data) {
       return data.keys().hasAll(['city', 'nameEn', 'nameUr', 'sortOrder', 'active', 'createdAt', 'updatedAt']) &&
-             data.keys().hasOnly(['city', 'nameEn', 'nameUr', 'sortOrder', 'active', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['city', 'nameEn', 'nameUr', 'namePs', 'areaName', 'sortOrder', 'active', 'createdAt', 'updatedAt']) &&
              data.city is string && data.city.size() >= 1 && data.city.size() <= 40 &&
              data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 80 &&
-             data.nameUr is string && data.nameUr.size() >= 1 && data.nameUr.size() <= 80 &&
+             data.nameUr is string && data.nameUr.size() <= 80 &&
+             isOptionalString(data, 'namePs', 80) &&
+             isOptionalString(data, 'areaName', 80) &&
              data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
              data.active is bool &&
              isValidTimestamp(data.createdAt) &&
@@ -106,24 +143,25 @@ service cloud.firestore {
                'createdAt', 'updatedAt'
              ]) &&
              data.keys().hasOnly([
-               'userId', 'displayName', 'businessType', 'phoneE164', 'bio',
+               'userId', 'displayName', 'businessType', 'phoneE164', 'businessPhonePublic', 'bio',
                'experienceYears', 'categoryIds', 'coverageAreaIds', 'available',
                'workingDays', 'workingHoursLabel', 'verificationStatus',
                'verificationNote', 'phoneVerified', 'identityChecked',
                'qualificationChecked', 'kycDocRef', 'kycDocType', 'ratingAvg',
-               'reviewCount', 'completedCount', 'status', 'suspensionReason',
-               'createdAt', 'updatedAt'
+               'reviewCount', 'completedCount', 'minRatePkr', 'maxRatePkr',
+               'status', 'suspensionReason', 'createdAt', 'updatedAt'
              ]) &&
              data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60 &&
              data.businessType in ['INDIVIDUAL', 'BUSINESS'] &&
              isValidPhone(data.phoneE164) &&
+             (!('businessPhonePublic' in data) || isValidPhone(data.businessPhonePublic)) &&
              data.bio is string && data.bio.size() <= 500 &&
              data.experienceYears is int && data.experienceYears >= 0 && data.experienceYears <= 60 &&
-             isBoundedStringList(data.categoryIds, 10) &&
-             isBoundedStringList(data.coverageAreaIds, 20) &&
+             isBoundedStringList10(data.categoryIds) &&
+             isBoundedStringList20(data.coverageAreaIds) &&
              data.available is bool &&
-             isBoundedStringList(data.workingDays, 7) &&
+             isValidWorkingDays(data.workingDays) &&
              data.workingHoursLabel is string && data.workingHoursLabel.size() <= 60 &&
              data.verificationStatus in ['UNVERIFIED', 'PENDING', 'VERIFIED', 'REJECTED', 'MORE_INFO_NEEDED'] &&
              isOptionalString(data, 'verificationNote', 300) &&
@@ -135,9 +173,23 @@ service cloud.firestore {
              data.ratingAvg is number && data.ratingAvg >= 0 && data.ratingAvg <= 5 &&
              data.reviewCount is int && data.reviewCount >= 0 &&
              data.completedCount is int && data.completedCount >= 0 &&
+             isOptionalNumber(data, 'minRatePkr', 0, 5000000) &&
+             isOptionalNumber(data, 'maxRatePkr', 0, 5000000) &&
              data.status in ['ACTIVE', 'SUSPENDED'] &&
              isOptionalString(data, 'suspensionReason', 300) &&
              isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProviderPrivate(data) {
+      return data.keys().hasAll(['providerId', 'updatedAt']) &&
+             data.keys().hasOnly(['providerId', 'phoneE164', 'kycDocRef', 'kycDocType', 'verificationNote', 'suspensionReason', 'updatedAt']) &&
+             data.providerId is string && data.providerId.size() >= 1 && data.providerId.size() <= 128 &&
+             (!('phoneE164' in data) || isValidPhone(data.phoneE164)) &&
+             isOptionalString(data, 'kycDocRef', 500) &&
+             isOptionalString(data, 'kycDocType', 40) &&
+             isOptionalString(data, 'verificationNote', 300) &&
+             isOptionalString(data, 'suspensionReason', 300) &&
              isValidTimestamp(data.updatedAt);
     }
 
@@ -165,37 +217,44 @@ service cloud.firestore {
                'estimatedPricePkr', 'preferredAtText', 'status', 'idempotencyKey',
                'reviewed', 'createdAt', 'updatedAt'
              ]) &&
-             data.keys().hasOnly([
-               'customerId', 'customerName', 'customerPhone', 'providerId',
-               'providerName', 'serviceId', 'serviceTitle', 'areaId', 'areaLabel',
-               'addressInstructions', 'issueDescription', 'paymentMethod',
-               'paymentChannel', 'paymentReference', 'paymentReceiptMediaId',
-               'estimatedPricePkr', 'preferredAtText', 'proposedAtText', 'status',
-               'idempotencyKey', 'reviewed', 'createdAt', 'updatedAt'
-             ]) &&
-             data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
-             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 60 &&
-             isValidPhone(data.customerPhone) &&
-             data.providerId is string && data.providerId.size() >= 1 && data.providerId.size() <= 128 &&
-             data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 60 &&
-             data.serviceId is string && data.serviceId.size() >= 1 && data.serviceId.size() <= 128 &&
-             data.serviceTitle is string && data.serviceTitle.size() >= 1 && data.serviceTitle.size() <= 80 &&
-             data.areaId is string && data.areaId.size() >= 1 && data.areaId.size() <= 64 &&
-             data.areaLabel is string && data.areaLabel.size() >= 1 && data.areaLabel.size() <= 80 &&
-             data.addressInstructions is string && data.addressInstructions.size() <= 200 &&
-             data.issueDescription is string && data.issueDescription.size() >= 3 && data.issueDescription.size() <= 500 &&
-             data.paymentMethod in ['CASH_ON_DELIVERY', 'DIRECT_TRANSFER_AGREED'] &&
-             isOptionalString(data, 'paymentChannel', 32) &&
-             isOptionalString(data, 'paymentReference', 80) &&
-             isOptionalString(data, 'paymentReceiptMediaId', 128) &&
-             data.estimatedPricePkr is int && data.estimatedPricePkr >= 0 && data.estimatedPricePkr <= 5000000 &&
-             data.preferredAtText is string && data.preferredAtText.size() >= 1 && data.preferredAtText.size() <= 60 &&
-             isOptionalString(data, 'proposedAtText', 60) &&
-             data.status in ['REQUESTED', 'ACCEPTED', 'TIME_PROPOSED', 'IN_PROGRESS', 'COMPLETED', 'DECLINED', 'CANCELLED', 'DISPUTED'] &&
-             data.idempotencyKey is string && data.idempotencyKey.size() >= 1 && data.idempotencyKey.size() <= 80 &&
-             data.reviewed is bool &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
+              data.keys().hasOnly([
+                'customerId', 'customerName', 'customerPhone', 'providerId',
+                'providerName', 'providerPhone', 'serviceId', 'serviceTitle', 'areaId', 'areaLabel',
+                'addressInstructions', 'issueDescription', 'paymentMethod',
+                'paymentChannel', 'paymentReference', 'paymentReceiptMediaId',
+                'escrowStatus', 'buyerConfirmedCompletion', 'buyerConfirmedAt',
+                'estimatedPricePkr', 'finalAmountPkr', 'preferredAtText', 'proposedAtText', 'status',
+                'idempotencyKey', 'reviewed', 'completedAt', 'createdAt', 'updatedAt'
+              ]) &&
+              data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+              data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 60 &&
+              isValidPhone(data.customerPhone) &&
+              data.providerId is string && data.providerId.size() >= 1 && data.providerId.size() <= 128 &&
+              data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 60 &&
+              (!('providerPhone' in data) || isValidPhone(data.providerPhone)) &&
+              data.serviceId is string && data.serviceId.size() >= 1 && data.serviceId.size() <= 128 &&
+              data.serviceTitle is string && data.serviceTitle.size() >= 1 && data.serviceTitle.size() <= 80 &&
+              data.areaId is string && data.areaId.size() >= 1 && data.areaId.size() <= 64 &&
+              data.areaLabel is string && data.areaLabel.size() >= 1 && data.areaLabel.size() <= 80 &&
+              data.addressInstructions is string && data.addressInstructions.size() <= 200 &&
+              data.issueDescription is string && data.issueDescription.size() >= 3 && data.issueDescription.size() <= 500 &&
+              data.paymentMethod in ['CASH_ON_DELIVERY', 'DIRECT_TRANSFER_AGREED', 'JAZZCASH_ESCROW'] &&
+              isOptionalString(data, 'paymentChannel', 32) &&
+              isOptionalString(data, 'paymentReference', 80) &&
+              isOptionalString(data, 'paymentReceiptMediaId', 128) &&
+              (!('escrowStatus' in data) || data.escrowStatus in ['NONE', 'INITIATED', 'HELD', 'RELEASED', 'FAILED', 'REFUNDED', 'DISPUTED']) &&
+              (!('buyerConfirmedCompletion' in data) || data.buyerConfirmedCompletion is bool) &&
+              (!('buyerConfirmedAt' in data) || isValidTimestamp(data.buyerConfirmedAt)) &&
+              data.estimatedPricePkr is int && data.estimatedPricePkr >= 0 && data.estimatedPricePkr <= 5000000 &&
+              isOptionalNumber(data, 'finalAmountPkr', 0, 5000000) &&
+              data.preferredAtText is string && data.preferredAtText.size() >= 1 && data.preferredAtText.size() <= 60 &&
+              isOptionalString(data, 'proposedAtText', 60) &&
+              data.status in ['REQUESTED', 'ACCEPTED', 'TIME_PROPOSED', 'IN_PROGRESS', 'COMPLETED', 'DECLINED', 'CANCELLED', 'DISPUTED'] &&
+              data.idempotencyKey is string && data.idempotencyKey.size() >= 1 && data.idempotencyKey.size() <= 80 &&
+              data.reviewed is bool &&
+              (!('completedAt' in data) || isValidTimestamp(data.completedAt)) &&
+              isValidTimestamp(data.createdAt) &&
+              isValidTimestamp(data.updatedAt);
     }
 
     function isValidBookingEvent(data) {
@@ -254,6 +313,27 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidDirectChat(data) {
+      return data.keys().hasAll([
+               'customerId', 'providerId', 'customerName', 'providerName',
+               'serviceTitle', 'lastMessageText', 'lastMessageAt', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'customerId', 'providerId', 'customerName', 'providerName',
+               'providerPhone', 'serviceTitle', 'lastMessageText', 'lastMessageAt', 'createdAt', 'updatedAt'
+             ]) &&
+             data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+             data.providerId is string && data.providerId.size() >= 1 && data.providerId.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 60 &&
+             data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 60 &&
+             (!('providerPhone' in data) || isValidPhone(data.providerPhone)) &&
+             data.serviceTitle is string && data.serviceTitle.size() >= 1 && data.serviceTitle.size() <= 80 &&
+             data.lastMessageText is string && data.lastMessageText.size() >= 1 && data.lastMessageText.size() <= 500 &&
+             isValidTimestamp(data.lastMessageAt) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     function isValidNotification(data) {
       return data.keys().hasAll(['userId', 'actorId', 'type', 'title', 'body', 'readFlag', 'createdAt', 'updatedAt']) &&
              data.keys().hasOnly(['userId', 'actorId', 'type', 'title', 'body', 'relatedId', 'readFlag', 'createdAt', 'updatedAt']) &&
@@ -263,6 +343,8 @@ service cloud.firestore {
                'BOOKING_REQUESTED', 'BOOKING_ACCEPTED', 'BOOKING_DECLINED',
                'BOOKING_TIME_PROPOSED', 'BOOKING_IN_PROGRESS', 'BOOKING_COMPLETED',
                'BOOKING_CANCELLED', 'BOOKING_DISPUTED', 'NEW_MESSAGE',
+               'DIRECT_CHAT_MESSAGE',
+               'PAYMENT_VERIFIED', 'PAYMENT_REJECTED', 'ESCROW_RELEASED', 'PAYMENT_REFUNDED',
                'WITHDRAWAL_REQUESTED', 'WITHDRAWAL_UPDATED',
                'COMPLAINT_UPDATED', 'VERIFICATION_RESULT'
              ] &&
@@ -276,16 +358,28 @@ service cloud.firestore {
 
     function isAllowedNotificationCreate(data) {
       return (
-        data.type == 'WITHDRAWAL_REQUESTED' &&
-        data.userId == request.auth.uid
-      ) || (
-        data.type in ['VERIFICATION_RESULT', 'COMPLAINT_UPDATED', 'WITHDRAWAL_UPDATED'] &&
+        data.type in ['VERIFICATION_RESULT', 'COMPLAINT_UPDATED', 'WITHDRAWAL_UPDATED', 'PAYMENT_VERIFIED', 'PAYMENT_REJECTED', 'PAYMENT_REFUNDED'] &&
         isAdmin()
+      ) || (
+        data.type == 'DIRECT_CHAT_MESSAGE' &&
+        ('relatedId' in data) &&
+        isValidId(data.relatedId) &&
+        data.userId != request.auth.uid &&
+        existsAfter(/databases/$(database)/documents/direct_chats/$(data.relatedId)) &&
+        (
+          (
+            getAfter(/databases/$(database)/documents/direct_chats/$(data.relatedId)).data.customerId == request.auth.uid &&
+            getAfter(/databases/$(database)/documents/direct_chats/$(data.relatedId)).data.providerId == data.userId
+          ) || (
+            getAfter(/databases/$(database)/documents/direct_chats/$(data.relatedId)).data.providerId == request.auth.uid &&
+            getAfter(/databases/$(database)/documents/direct_chats/$(data.relatedId)).data.customerId == data.userId
+          )
+        )
       ) || (
         data.type in [
           'BOOKING_REQUESTED', 'BOOKING_ACCEPTED', 'BOOKING_DECLINED',
           'BOOKING_TIME_PROPOSED', 'BOOKING_IN_PROGRESS', 'BOOKING_COMPLETED',
-          'BOOKING_CANCELLED', 'BOOKING_DISPUTED', 'NEW_MESSAGE'
+          'BOOKING_CANCELLED', 'BOOKING_DISPUTED', 'NEW_MESSAGE', 'ESCROW_RELEASED'
         ] &&
         ('relatedId' in data) &&
         isValidId(data.relatedId) &&
@@ -313,20 +407,6 @@ service cloud.firestore {
              data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128 &&
              data.note is string && data.note.size() <= 400 &&
              isValidTimestamp(data.createdAt);
-    }
-
-    function isValidWithdrawal(data) {
-      return data.keys().hasAll(['providerId', 'amountPkr', 'feePkr', 'netAmountPkr', 'method', 'accountLabel', 'status', 'createdAt', 'updatedAt']) &&
-             data.keys().hasOnly(['providerId', 'amountPkr', 'feePkr', 'netAmountPkr', 'method', 'accountLabel', 'status', 'createdAt', 'updatedAt']) &&
-             data.providerId is string && data.providerId.size() >= 1 && data.providerId.size() <= 128 &&
-             data.amountPkr is int && data.amountPkr >= 500 && data.amountPkr <= 5000000 &&
-             data.feePkr is int && data.feePkr >= 0 && data.feePkr < data.amountPkr &&
-             data.netAmountPkr is int && data.netAmountPkr == (data.amountPkr - data.feePkr) &&
-             data.method in ['JAZZCASH', 'EASYPAISA', 'BANK_TRANSFER'] &&
-             data.accountLabel is string && data.accountLabel.size() >= 4 && data.accountLabel.size() <= 80 &&
-             data.status in ['PENDING', 'APPROVED', 'PAID', 'REJECTED'] &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
     }
 
     function isValidLinkedDevice(data) {
@@ -384,7 +464,7 @@ service cloud.firestore {
     function isValidFcmToken(data) {
       return data.keys().hasAll(['token', 'platform', 'deviceName', 'updatedAt']) &&
              data.keys().hasOnly(['token', 'platform', 'deviceName', 'updatedAt']) &&
-             data.token is string && data.token.size() >= 8 && data.token.size() <= 512 &&
+             data.token is string && data.token.size() >= 20 && data.token.size() <= 4096 &&
              data.platform == 'android' &&
              data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 80 &&
              isValidTimestamp(data.updatedAt);
@@ -401,7 +481,109 @@ service cloud.firestore {
       return (oldStatus == 'REQUESTED' && newStatus == 'CANCELLED') ||
              (oldStatus == 'TIME_PROPOSED' && newStatus in ['ACCEPTED', 'CANCELLED']) ||
              (oldStatus == 'ACCEPTED' && newStatus == 'CANCELLED') ||
-             (oldStatus == 'IN_PROGRESS' && newStatus == 'DISPUTED');
+             (oldStatus == 'IN_PROGRESS' && newStatus == 'DISPUTED') ||
+             (
+               oldStatus == 'COMPLETED' && newStatus == 'DISPUTED' &&
+               ('completedAt' in existing()) &&
+               request.time <= existing().completedAt + duration.time(48, 0, 0, 0)
+             );
+    }
+
+    function isChatOpenStatus(status) {
+      return status in ['REQUESTED', 'ACCEPTED', 'TIME_PROPOSED', 'IN_PROGRESS'];
+    }
+
+    // --- ESCROW PAYMENT & WALLET VALIDATION HELPERS ---
+    function isExactCommission10(amount, commission) {
+      return amount is int && amount > 0 && amount <= 5000000 &&
+             commission is int && commission >= 0 &&
+             commission * 100 <= amount * 10 &&
+             (commission + 1) * 100 > amount * 10;
+    }
+
+    function isValidPaymentRecord(data) {
+      return data.keys().hasAll([
+               'bookingId', 'customerId', 'customerName', 'providerId', 'providerName',
+               'serviceTitle', 'method', 'paymentSource', 'merchantTxnRefNo',
+               'amountPkr', 'commissionPercent', 'commissionPkr',
+               'providerNetPkr', 'escrowStatus', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'bookingId', 'customerId', 'customerName', 'providerId', 'providerName',
+               'serviceTitle', 'method', 'paymentSource', 'merchantTxnRefNo',
+               'gatewayRrn', 'gatewayResponseCode', 'gatewayResponseMessage',
+               'amountPkr', 'commissionPercent', 'commissionPkr',
+               'providerNetPkr', 'escrowStatus', 'adminNote', 'verifiedBy',
+               'verifiedAt', 'releasedAt', 'createdAt', 'updatedAt'
+             ]) &&
+             data.bookingId is string && data.bookingId.size() >= 1 && data.bookingId.size() <= 128 &&
+             data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 60 &&
+             data.providerId is string && data.providerId.size() >= 1 && data.providerId.size() <= 128 &&
+             data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 60 &&
+             data.serviceTitle is string && data.serviceTitle.size() >= 1 && data.serviceTitle.size() <= 80 &&
+             data.method == 'JAZZCASH_ESCROW' &&
+             data.paymentSource == 'JAZZCASH_MERCHANT' &&
+             data.merchantTxnRefNo is string && data.merchantTxnRefNo.size() >= 4 && data.merchantTxnRefNo.size() <= 64 &&
+             isOptionalString(data, 'gatewayRrn', 64) &&
+             isOptionalString(data, 'gatewayResponseCode', 16) &&
+             isOptionalString(data, 'gatewayResponseMessage', 240) &&
+             data.amountPkr is int && data.amountPkr > 0 && data.amountPkr <= 5000000 &&
+             data.commissionPercent == 10 &&
+             isExactCommission10(data.amountPkr, data.commissionPkr) &&
+             data.providerNetPkr is int && data.providerNetPkr == data.amountPkr - data.commissionPkr &&
+             data.escrowStatus in ['INITIATED', 'HELD', 'RELEASED', 'FAILED', 'REFUNDED', 'DISPUTED'] &&
+             isOptionalString(data, 'adminNote', 300) &&
+             isOptionalString(data, 'verifiedBy', 128) &&
+             (!('verifiedAt' in data) || isValidTimestamp(data.verifiedAt)) &&
+             (!('releasedAt' in data) || isValidTimestamp(data.releasedAt)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProviderWallet(data) {
+      return data.keys().hasAll([
+               'providerId', 'heldBalancePkr', 'availableBalancePkr',
+               'pendingWithdrawalPkr', 'totalEarnedPkr', 'totalCommissionPkr',
+               'totalWithdrawnPkr', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'providerId', 'heldBalancePkr', 'availableBalancePkr',
+               'pendingWithdrawalPkr', 'totalEarnedPkr', 'totalCommissionPkr',
+               'totalWithdrawnPkr', 'lastPaymentBookingId', 'lastWithdrawalId', 'updatedAt'
+             ]) &&
+             data.providerId is string && data.providerId.size() >= 1 && data.providerId.size() <= 128 &&
+             data.heldBalancePkr is int && data.heldBalancePkr >= 0 &&
+             data.availableBalancePkr is int && data.availableBalancePkr >= 0 &&
+             data.pendingWithdrawalPkr is int && data.pendingWithdrawalPkr >= 0 &&
+             data.totalEarnedPkr is int && data.totalEarnedPkr >= 0 &&
+             data.totalCommissionPkr is int && data.totalCommissionPkr >= 0 &&
+             data.totalWithdrawnPkr is int && data.totalWithdrawnPkr >= 0 &&
+             isOptionalString(data, 'lastPaymentBookingId', 128) &&
+             isOptionalString(data, 'lastWithdrawalId', 128) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWithdrawal(data) {
+      return data.keys().hasAll([
+               'providerId', 'amountPkr', 'feePkr', 'netAmountPkr',
+               'method', 'accountLabel', 'status', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'providerId', 'providerName', 'amountPkr', 'feePkr', 'netAmountPkr',
+               'method', 'accountLabel', 'status', 'adminNote', 'createdAt', 'updatedAt'
+             ]) &&
+             data.providerId is string && data.providerId.size() >= 1 && data.providerId.size() <= 128 &&
+             isOptionalString(data, 'providerName', 60) &&
+             data.amountPkr is int && data.amountPkr >= 500 && data.amountPkr <= 5000000 &&
+             data.feePkr is int && data.feePkr == 0 &&
+             data.netAmountPkr is int && data.netAmountPkr == data.amountPkr &&
+             data.method in ['JAZZCASH', 'EASYPAISA'] &&
+             data.accountLabel is string && data.accountLabel.size() >= 5 && data.accountLabel.size() <= 80 &&
+             data.status in ['PENDING', 'APPROVED', 'PAID', 'REJECTED'] &&
+             isOptionalString(data, 'adminNote', 300) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
     }
 
     // --- COLLECTION RULES ---
@@ -453,32 +635,46 @@ service cloud.firestore {
       }
     }
 
+    // Public catalog: readable by guests (no login required to browse services)
     match /categories/{categoryId} {
-      allow get: if isSignedIn() && isValidId(categoryId);
-      allow list: if isSignedIn();
-      allow create, update: if isAdmin() && isValidId(categoryId) && isValidCategory(incoming());
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create: if isValidId(categoryId) &&
+                       isValidCategory(incoming()) && (
+                         isAdmin() ||
+                         (isSignedIn() && incoming().active == true)
+                       );
+      allow update: if isAdmin() && isValidId(categoryId) && isValidCategory(incoming());
       allow delete: if isAdmin() && isValidId(categoryId);
     }
 
+    // Public catalog: areas readable by guests; signed-in users can add active custom areas
     match /areas/{areaId} {
-      allow get: if isSignedIn() && isValidId(areaId);
-      allow list: if isSignedIn();
-      allow create, update: if isAdmin() && isValidId(areaId) && isValidArea(incoming());
+      allow get: if isValidId(areaId);
+      allow list: if true;
+      allow create: if isValidId(areaId) &&
+                       isValidArea(incoming()) && (
+                         isAdmin() ||
+                         (isSignedIn() && incoming().active == true && incoming().nameUr.size() >= 1)
+                       );
+      allow update: if isAdmin() && isValidId(areaId) && isValidArea(incoming());
       allow delete: if isAdmin() && isValidId(areaId);
     }
 
+    // Only ACTIVE & admin-VERIFIED provider profiles are publicly visible for customer discovery.
+    // Owners & admins can still read unverified/pending/incomplete provider profiles.
     match /providers/{providerId} {
-      allow get: if isSignedIn() && isValidId(providerId) && (
-        request.auth.uid == providerId || isAdmin() || existing().status == 'ACTIVE'
+      allow get: if isValidId(providerId) && (
+        (existing().status == 'ACTIVE' && existing().verificationStatus == 'VERIFIED') ||
+        (isSignedIn() && (request.auth.uid == providerId || isAdmin()))
       );
-      allow list: if isSignedIn() && (
-        existing().status == 'ACTIVE' || existing().userId == request.auth.uid || isAdmin()
-      );
+      allow list: if (existing().status == 'ACTIVE' && existing().verificationStatus == 'VERIFIED') ||
+                     (isSignedIn() && (existing().userId == request.auth.uid || isAdmin()));
       allow create: if isSignedIn() &&
                        isValidId(providerId) &&
                        request.auth.uid == providerId &&
                        incoming().userId == request.auth.uid &&
-                       incoming().verificationStatus in ['UNVERIFIED', 'PENDING'] &&
+                       incoming().verificationStatus == 'UNVERIFIED' &&
                        incoming().phoneVerified == false &&
                        incoming().identityChecked == false &&
                        incoming().qualificationChecked == false &&
@@ -502,29 +698,41 @@ service cloud.firestore {
                            incoming().ratingAvg == existing().ratingAvg &&
                            incoming().reviewCount == existing().reviewCount &&
                            incoming().completedCount == existing().completedCount &&
-                           (incoming().verificationStatus == existing().verificationStatus || incoming().verificationStatus == 'PENDING') &&
+                           (
+                             (
+                               existing().verificationStatus in ['PENDING', 'VERIFIED'] &&
+                               !incoming().diff(existing()).affectedKeys().hasAny(['verificationStatus', 'kycDocRef', 'kycDocType'])
+                             ) || (
+                               !(existing().verificationStatus in ['PENDING', 'VERIFIED']) &&
+                               (incoming().verificationStatus == existing().verificationStatus || incoming().verificationStatus == 'PENDING')
+                             )
+                           ) &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
-                             'displayName', 'businessType', 'phoneE164', 'bio',
+                             'displayName', 'businessType', 'phoneE164', 'businessPhonePublic', 'bio',
                              'experienceYears', 'categoryIds', 'coverageAreaIds',
                              'available', 'workingDays', 'workingHoursLabel',
+                             'minRatePkr', 'maxRatePkr',
                              'verificationStatus', 'kycDocRef', 'kycDocType', 'updatedAt'
                            ])
                          )
                        );
       allow delete: if isSignedIn() && isValidId(providerId) && (request.auth.uid == providerId || isAdmin());
 
+      // Public services & estimated rates readable by guests
       match /services/{serviceId} {
-        allow get: if isSignedIn() && isValidId(providerId) && isValidId(serviceId) && (
-          request.auth.uid == providerId || isAdmin() || existing().active == true
+        allow get: if isValidId(providerId) && isValidId(serviceId) && (
+          existing().active == true ||
+          (isSignedIn() && (request.auth.uid == providerId || isAdmin()))
         );
-        allow list: if isSignedIn() && (
-          request.auth.uid == providerId || isAdmin() || existing().active == true
-        );
+        allow list: if existing().active == true ||
+                       (isSignedIn() && (request.auth.uid == providerId || isAdmin()));
         allow create: if isSignedIn() &&
                          isValidId(providerId) &&
                          isValidId(serviceId) &&
                          (request.auth.uid == providerId || isAdmin()) &&
                          incoming().providerId == providerId &&
+                         exists(/databases/$(database)/documents/providers/$(providerId)) &&
+                         get(/databases/$(database)/documents/providers/$(providerId)).data.status == 'ACTIVE' &&
                          isValidService(incoming());
         allow update: if isSignedIn() &&
                          isValidId(providerId) &&
@@ -543,6 +751,30 @@ service cloud.firestore {
       }
     }
 
+    // Owner/Admin-only private provider KYC & contact metadata
+    match /provider_private/{providerId} {
+      allow get: if isSignedIn() && isValidId(providerId) && (request.auth.uid == providerId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() &&
+                       isValidId(providerId) &&
+                       (request.auth.uid == providerId || isAdmin()) &&
+                       incoming().providerId == providerId &&
+                       isValidProviderPrivate(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(providerId) &&
+                       incoming().providerId == providerId &&
+                       isValidProviderPrivate(incoming()) && (
+                         isAdmin() || (
+                           request.auth.uid == providerId && (
+                             !incoming().diff(existing()).affectedKeys().hasAny(['kycDocRef', 'kycDocType']) ||
+                             !exists(/databases/$(database)/documents/providers/$(providerId)) ||
+                             !(get(/databases/$(database)/documents/providers/$(providerId)).data.verificationStatus in ['PENDING', 'VERIFIED'])
+                           )
+                         )
+                       );
+      allow delete: if isSignedIn() && isValidId(providerId) && (request.auth.uid == providerId || isAdmin());
+    }
+
     match /bookings/{bookingId} {
       allow get: if isSignedIn() && isValidId(bookingId) && (
         existing().customerId == request.auth.uid || existing().providerId == request.auth.uid || isAdmin()
@@ -552,13 +784,17 @@ service cloud.firestore {
       );
       allow create: if isSignedIn() &&
                        isValidId(bookingId) &&
+                       incoming().idempotencyKey == bookingId &&
                        incoming().customerId == request.auth.uid &&
                        incoming().providerId != request.auth.uid &&
                        incoming().status == 'REQUESTED' &&
                        incoming().reviewed == false &&
                        isValidBooking(incoming()) &&
                        exists(/databases/$(database)/documents/providers/$(incoming().providerId)) &&
-                       get(/databases/$(database)/documents/providers/$(incoming().providerId)).data.status == 'ACTIVE';
+                       get(/databases/$(database)/documents/providers/$(incoming().providerId)).data.status == 'ACTIVE' &&
+                       get(/databases/$(database)/documents/providers/$(incoming().providerId)).data.verificationStatus == 'VERIFIED' &&
+                       exists(/databases/$(database)/documents/providers/$(incoming().providerId)/services/$(incoming().serviceId)) &&
+                       get(/databases/$(database)/documents/providers/$(incoming().providerId)/services/$(incoming().serviceId)).data.active == true;
       allow update: if isSignedIn() &&
                        isValidId(bookingId) &&
                        isValidBooking(incoming()) &&
@@ -567,12 +803,15 @@ service cloud.firestore {
                        incoming().serviceId == existing().serviceId &&
                        incoming().idempotencyKey == existing().idempotencyKey &&
                        incoming().createdAt == existing().createdAt && (
-                         isAdmin() || (
+                         (
+                           isAdmin() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'escrowStatus', 'updatedAt'])
+                         ) || (
                            // Provider job state transitions
                            request.auth.uid == existing().providerId &&
                            incoming().reviewed == existing().reviewed &&
                            isValidProviderTransition(existing().status, incoming().status) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'proposedAtText', 'updatedAt'])
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'proposedAtText', 'finalAmountPkr', 'completedAt', 'updatedAt'])
                          ) || (
                            // Customer time-confirmation / cancel / dispute transitions
                            request.auth.uid == existing().customerId &&
@@ -611,7 +850,8 @@ service cloud.firestore {
                                getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.providerId == request.auth.uid
                              ) &&
                              incoming().customerId == getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.customerId &&
-                             incoming().providerId == getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.providerId
+                             incoming().providerId == getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.providerId &&
+                             incoming().newStatus == getAfter(/databases/$(database)/documents/bookings/$(bookingId)).data.status
                            ) || isAdmin()
                          );
         allow update, delete: if false;
@@ -631,6 +871,7 @@ service cloud.firestore {
                          incoming().senderId == request.auth.uid &&
                          isValidBookingMessage(incoming()) &&
                          exists(/databases/$(database)/documents/bookings/$(bookingId)) &&
+                         isChatOpenStatus(get(/databases/$(database)/documents/bookings/$(bookingId)).data.status) &&
                          (
                            get(/databases/$(database)/documents/bookings/$(bookingId)).data.customerId == request.auth.uid ||
                            get(/databases/$(database)/documents/bookings/$(bookingId)).data.providerId == request.auth.uid
@@ -641,13 +882,70 @@ service cloud.firestore {
       }
     }
 
-    match /reviews/{bookingId} {
-      allow get: if isSignedIn() && isValidId(bookingId) && (
-        existing().moderationStatus == 'VISIBLE' || existing().customerId == request.auth.uid || existing().providerId == request.auth.uid || isAdmin()
+    // Pre-booking direct in-app chat threads between a customer and an active provider
+    match /direct_chats/{chatId} {
+      allow get: if isSignedIn() && isValidId(chatId) && (
+        (resource == null && chatId.split('__').size() == 2 && (chatId.split('__')[0] == request.auth.uid || chatId.split('__')[1] == request.auth.uid)) ||
+        (resource != null && (existing().customerId == request.auth.uid || existing().providerId == request.auth.uid)) ||
+        isAdmin()
       );
       allow list: if isSignedIn() && (
-        existing().moderationStatus == 'VISIBLE' || existing().customerId == request.auth.uid || existing().providerId == request.auth.uid || isAdmin()
+        existing().customerId == request.auth.uid || existing().providerId == request.auth.uid || isAdmin()
       );
+      allow create: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       isValidDirectChat(incoming()) &&
+                       incoming().customerId == request.auth.uid &&
+                       incoming().providerId != request.auth.uid &&
+                       chatId == incoming().customerId + '__' + incoming().providerId &&
+                       exists(/databases/$(database)/documents/providers/$(incoming().providerId)) &&
+                       get(/databases/$(database)/documents/providers/$(incoming().providerId)).data.status == 'ACTIVE' &&
+                       get(/databases/$(database)/documents/providers/$(incoming().providerId)).data.verificationStatus == 'VERIFIED';
+      allow update: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       isValidDirectChat(incoming()) &&
+                       (existing().customerId == request.auth.uid || existing().providerId == request.auth.uid) &&
+                       incoming().customerId == existing().customerId &&
+                       incoming().providerId == existing().providerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'customerName', 'providerName', 'providerPhone', 'serviceTitle',
+                         'lastMessageText', 'lastMessageAt', 'updatedAt'
+                       ]);
+      allow delete: if isAdmin() && isValidId(chatId);
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && (
+          existing().customerId == request.auth.uid || existing().providerId == request.auth.uid || isAdmin()
+        );
+        allow list: if isSignedIn() && (
+          existing().customerId == request.auth.uid || existing().providerId == request.auth.uid || isAdmin()
+        );
+        allow create: if isSignedIn() &&
+                         isValidId(chatId) &&
+                         isValidId(messageId) &&
+                         incoming().bookingId == chatId &&
+                         incoming().senderId == request.auth.uid &&
+                         isValidBookingMessage(incoming()) &&
+                         existsAfter(/databases/$(database)/documents/direct_chats/$(chatId)) &&
+                         (
+                           getAfter(/databases/$(database)/documents/direct_chats/$(chatId)).data.customerId == request.auth.uid ||
+                           getAfter(/databases/$(database)/documents/direct_chats/$(chatId)).data.providerId == request.auth.uid
+                         ) &&
+                         incoming().customerId == getAfter(/databases/$(database)/documents/direct_chats/$(chatId)).data.customerId &&
+                         incoming().providerId == getAfter(/databases/$(database)/documents/direct_chats/$(chatId)).data.providerId;
+        allow update, delete: if false;
+      }
+    }
+
+    // Visible reviews readable by guests for transparent provider selection
+    match /reviews/{bookingId} {
+      allow get: if isValidId(bookingId) && (
+        existing().moderationStatus == 'VISIBLE' ||
+        (isSignedIn() && (existing().customerId == request.auth.uid || existing().providerId == request.auth.uid || isAdmin()))
+      );
+      allow list: if existing().moderationStatus == 'VISIBLE' ||
+                     (isSignedIn() && (existing().customerId == request.auth.uid || existing().providerId == request.auth.uid || isAdmin()));
       allow create: if isSignedIn() &&
                        isValidId(bookingId) &&
                        incoming().bookingId == bookingId &&
@@ -721,28 +1019,82 @@ service cloud.firestore {
       allow create: if isAdmin() &&
                        isValidId(logId) &&
                        incoming().actorId == request.auth.uid &&
+                       incoming().actorEmail == request.auth.token.email &&
                        isValidAuditLog(incoming());
       allow update, delete: if false;
     }
 
-    match /withdrawals/{withdrawalId} {
-      allow get: if isSignedIn() && isValidId(withdrawalId) && (
-        existing().providerId == request.auth.uid || isAdmin()
+    // Ephemeral JazzCash checkout intents — strictly server-only (Cloud Functions Admin SDK)
+    match /payment_intents/{token} {
+      allow read, write: if false;
+    }
+
+    // Full merchant escrow payment ledger — written strictly by server backend (Cloud Functions)
+    // and readable by booking buyer, provider, or admin. Admin may resolve disputes/refunds.
+    match /payment_records/{bookingId} {
+      allow get: if isSignedIn() && isValidId(bookingId) && (
+        existing().customerId == request.auth.uid || existing().providerId == request.auth.uid || isAdmin()
       );
       allow list: if isSignedIn() && (
+        existing().customerId == request.auth.uid || existing().providerId == request.auth.uid || isAdmin()
+      );
+      allow create: if false;
+      allow update: if isAdmin() &&
+                       isValidId(bookingId) &&
+                       isValidPaymentRecord(incoming()) &&
+                       incoming().bookingId == existing().bookingId &&
+                       incoming().customerId == existing().customerId &&
+                       incoming().providerId == existing().providerId &&
+                       incoming().amountPkr == existing().amountPkr &&
+                       incoming().commissionPercent == existing().commissionPercent &&
+                       incoming().commissionPkr == existing().commissionPkr &&
+                       incoming().providerNetPkr == existing().providerNetPkr &&
+                       incoming().merchantTxnRefNo == existing().merchantTxnRefNo &&
+                       incoming().createdAt == existing().createdAt &&
+                       existing().escrowStatus in ['HELD', 'DISPUTED'] &&
+                       incoming().escrowStatus in ['REFUNDED', 'RELEASED', 'DISPUTED'];
+      allow delete: if isAdmin() && isValidId(bookingId);
+    }
+
+    // Server-enforced provider wallet balances — zero direct client writes allowed.
+    // Only Cloud Functions Admin SDK (on verified JazzCash callback / buyer release / withdrawal)
+    // and Admin panel dispute resolution can mutate balances.
+    match /provider_wallets/{providerId} {
+      allow get: if isSignedIn() && isValidId(providerId) && (
+        request.auth.uid == providerId || isAdmin()
+      );
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(providerId) &&
+                       incoming().providerId == providerId &&
+                       isValidProviderWallet(incoming());
+      allow update: if isAdmin() &&
+                       isValidId(providerId) &&
+                       isValidProviderWallet(incoming()) &&
+                       incoming().providerId == existing().providerId;
+      allow delete: if false;
+    }
+
+    // Withdrawals created strictly by server Cloud Function `requestProviderWithdrawal`
+    // after atomic server-side balance check (`availableBalancePkr >= amountPkr`).
+    match /withdrawals/{withdrawalId} {
+      allow get, list: if isSignedIn() && (
         existing().providerId == request.auth.uid || isAdmin()
       );
-      allow create: if isSignedIn() &&
-                       isValidId(withdrawalId) &&
-                       incoming().providerId == request.auth.uid &&
-                       incoming().status == 'PENDING' &&
-                       isValidWithdrawal(incoming());
+      allow create: if false;
       allow update: if isAdmin() &&
                        isValidId(withdrawalId) &&
                        isValidWithdrawal(incoming()) &&
                        incoming().providerId == existing().providerId &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+                       incoming().amountPkr == existing().amountPkr &&
+                       incoming().feePkr == existing().feePkr &&
+                       incoming().netAmountPkr == existing().netAmountPkr &&
+                       incoming().method == existing().method &&
+                       incoming().createdAt == existing().createdAt && (
+                         (existing().status == 'PENDING' && incoming().status in ['APPROVED', 'PAID', 'REJECTED']) ||
+                         (existing().status == 'APPROVED' && incoming().status in ['PAID', 'REJECTED'])
+                       ) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(withdrawalId);
     }
 
@@ -782,17 +1134,17 @@ service cloud.firestore {
                        incoming().userId == request.auth.uid &&
                        isValidSecurityAuditLog(incoming());
       allow update: if false;
-      allow delete: if isSignedIn() && isValidId(logId) && (
-        existing().userId == request.auth.uid || isAdmin()
-      );
+      allow delete: if isAdmin() && isValidId(logId);
     }
 
     match /media_assets/{assetId} {
-      allow get: if isSignedIn() && isValidId(assetId) && (
+      allow get: if isValidId(assetId) && (
         existing().purpose == 'AVATAR' ||
-        existing().ownerId == request.auth.uid ||
-        (existing().purpose == 'RECEIPT' && existing().recipientId == request.auth.uid) ||
-        isAdmin()
+        (isSignedIn() && (
+          existing().ownerId == request.auth.uid ||
+          (existing().purpose == 'RECEIPT' && existing().recipientId == request.auth.uid) ||
+          isAdmin()
+        ))
       );
       allow list: if isSignedIn() && (
         existing().ownerId == request.auth.uid ||

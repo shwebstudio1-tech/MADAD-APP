@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -67,6 +69,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.AppLanguage
+import com.example.core.LocationHelper
 import com.example.core.MadadStrings
 import com.example.data.firebase.UiState
 import com.example.data.model.MardanArea
@@ -94,8 +97,9 @@ fun CategoriesTabScreen(
     modifier: Modifier = Modifier
 ) {
     val allProviders = (providersState as? UiState.Success)?.data.orEmpty()
-    val filteredProviders = remember(allProviders, selectedAreaId, filters) {
+    val filteredProviders = remember(allProviders, categories, selectedAreaId, filters) {
         val query = filters.searchQuery.trim().lowercase()
+        val categoryById = categories.associateBy { it.id }
         allProviders.filter { p ->
             val matchesArea = selectedAreaId.isBlank() || p.coverageAreaIds.contains(selectedAreaId)
             val matchesCategory = filters.selectedCategoryId.isBlank() || p.categoryIds.contains(filters.selectedCategoryId)
@@ -104,7 +108,12 @@ fun CategoriesTabScreen(
             val matchesQuery = query.isBlank() ||
                 p.displayName.lowercase().contains(query) ||
                 p.bio.lowercase().contains(query) ||
-                p.categoryIds.any { it.lowercase().contains(query) }
+                p.categoryIds.any { catId ->
+                    val cat = categoryById[catId]
+                    catId.lowercase().contains(query) ||
+                        cat?.nameEn?.lowercase()?.contains(query) == true ||
+                        cat?.nameUr?.lowercase()?.contains(query) == true
+                }
             matchesArea && matchesCategory && matchesVerified && matchesAvailable && matchesQuery
         }
     }
@@ -330,8 +339,19 @@ private fun ProviderSummaryCard(
     onClick: () -> Unit
 ) {
     val areaNames = provider.coverageAreaIds.mapNotNull { areaId ->
-        areas.firstOrNull { it.id == areaId }?.let { if (lang == AppLanguage.UR) it.nameUr else it.nameEn }
+        areas.firstOrNull { it.id == areaId }?.localizedName(lang)
     }.take(3).joinToString(" • ")
+
+    val minRate = provider.minRatePkr ?: 0L
+    val maxRate = provider.maxRatePkr ?: 0L
+    val rateLabel = when {
+        minRate > 0L && maxRate > minRate ->
+            "${MadadStrings.estimatedRateLabel.get(lang)}: ${MadadStrings.formatPkr(minRate, lang)}–${MadadStrings.formatPkr(maxRate, lang)}"
+        minRate > 0L ->
+            "${MadadStrings.startingFromPrefix.get(lang)} ${MadadStrings.formatPkr(minRate, lang)}"
+        else ->
+            MadadStrings.quoteAfterInspectionLabel.get(lang)
+    }
 
     Card(
         onClick = onClick,
@@ -354,7 +374,8 @@ private fun ProviderSummaryCard(
                             text = provider.displayName,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         if (provider.verificationStatus == VerificationStatus.VERIFIED.value) {
                             Spacer(modifier = Modifier.width(6.dp))
@@ -377,18 +398,20 @@ private fun ProviderSummaryCard(
                     }
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.Star,
-                        contentDescription = null,
-                        tint = BrandWarning,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = String.format(java.util.Locale.US, "%.1f (%d)", provider.ratingAvg, provider.reviewCount),
-                        style = MaterialTheme.typography.labelLarge
-                    )
+                if (provider.reviewCount > 0L) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = null,
+                            tint = BrandWarning,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = String.format(java.util.Locale.US, "%.1f (%d)", provider.ratingAvg, provider.reviewCount),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                 }
             }
 
@@ -405,7 +428,23 @@ private fun ProviderSummaryCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                ) {
+                    Text(
+                        text = rateLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant
@@ -441,41 +480,143 @@ fun AreaPickerBottomSheet(
     areas: List<MardanArea>,
     selectedAreaId: String,
     onSelectArea: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    includeAllOption: Boolean = true,
+    onOpenFullMapOrLocation: (() -> Unit)? = null
 ) {
+    var searchQuery by remember { mutableStateOf("") }
+    val filteredAreas = remember(areas, searchQuery) {
+        if (searchQuery.isBlank()) areas
+        else areas.filter { LocationHelper.areaMatchesQuery(it, searchQuery) }
+    }
+
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 20.dp, vertical = 12.dp)
         ) {
             Text(
                 text = MadadStrings.selectAreaTitle.get(lang),
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
             )
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            AreaOptionRow(
-                title = MadadStrings.allMardanAreas.get(lang),
-                selected = selectedAreaId.isBlank(),
-                onClick = {
-                    onSelectArea("")
-                    onDismiss()
-                }
-            )
-            areas.forEach { area ->
-                AreaOptionRow(
-                    title = if (lang == AppLanguage.UR) area.nameUr else area.nameEn,
-                    selected = selectedAreaId == area.id,
-                    onClick = {
-                        onSelectArea(area.id)
-                        onDismiss()
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                singleLine = true,
+                shape = RoundedCornerShape(24.dp),
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Outlined.Close, contentDescription = MadadStrings.clearSearchDesc.get(lang))
+                        }
                     }
-                )
+                },
+                placeholder = {
+                    Text(
+                        text = MadadStrings.searchAreaPlaceholder.get(lang),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                    focusedBorderColor = BrandPrimary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("area_picker_search_input")
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (includeAllOption && searchQuery.isBlank()) {
+                    item(key = "all_areas_option") {
+                        AreaOptionRow(
+                            title = MadadStrings.allMardanAreas.get(lang),
+                            subtitle = null,
+                            selected = selectedAreaId.isBlank(),
+                            onClick = {
+                                onSelectArea("")
+                                onDismiss()
+                            }
+                        )
+                    }
+                }
+                if (filteredAreas.isEmpty()) {
+                    item(key = "empty_areas") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = MadadStrings.noMatchingLocationsLabel.get(lang),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            if (onOpenFullMapOrLocation != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onDismiss()
+                                        onOpenFullMapOrLocation()
+                                    },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Text(MadadStrings.searchOnMapActionLabel.get(lang))
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    items(filteredAreas, key = { it.id }) { area ->
+                        val areaName = if (lang == AppLanguage.UR) area.nameUr else area.nameEn
+                        val cityLabel = LocationHelper.cityDisplayName(area.city, lang)
+                        AreaOptionRow(
+                            title = areaName,
+                            subtitle = cityLabel,
+                            selected = selectedAreaId == area.id,
+                            onClick = {
+                                onSelectArea(area.id)
+                                onDismiss()
+                            }
+                        )
+                    }
+                }
             }
-            Spacer(modifier = Modifier.height(20.dp))
+            if (onOpenFullMapOrLocation != null && filteredAreas.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onOpenFullMapOrLocation()
+                    },
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("area_picker_open_full_location_btn")
+                ) {
+                    Text(MadadStrings.searchOnMapActionLabel.get(lang))
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }
@@ -483,25 +624,36 @@ fun AreaPickerBottomSheet(
 @Composable
 private fun AreaOptionRow(
     title: String,
+    subtitle: String? = null,
     selected: Boolean,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge.copy(
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-            ),
-            color = if (selected) BrandPrimary else MaterialTheme.colorScheme.onSurface
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                ),
+                color = if (selected) BrandPrimary else MaterialTheme.colorScheme.onSurface
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
         if (selected) {
             Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = BrandPrimary)
         }

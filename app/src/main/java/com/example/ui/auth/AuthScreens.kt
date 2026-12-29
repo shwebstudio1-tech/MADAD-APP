@@ -211,21 +211,23 @@ fun MadadBrandHeader(
                         start = Offset(0f, h),
                         end = Offset(w, 0f)
                     )
-                    val mPath = Path().apply {
-                        moveTo(w * 0.29f, h * 0.66f)
-                        lineTo(w * 0.36f, h * 0.34f)
-                        lineTo(w * 0.50f, h * 0.54f)
-                        lineTo(w * 0.64f, h * 0.34f)
-                        lineTo(w * 0.71f, h * 0.66f)
+                    val tTopBarPath = Path().apply {
+                        moveTo(w * 0.30f, h * 0.35f)
+                        lineTo(w * 0.70f, h * 0.35f)
                     }
-                    val mStroke = Stroke(width = w * 0.095f, cap = StrokeCap.Round)
+                    val tStemPath = Path().apply {
+                        moveTo(w * 0.50f, h * 0.35f)
+                        lineTo(w * 0.50f, h * 0.67f)
+                    }
+                    val emblemStroke = Stroke(width = w * 0.105f, cap = StrokeCap.Round)
                     val dotColor = Color.White.copy(alpha = 0.9f)
                     val dotRadius = w * 0.045f
                     val dotCenter = Offset(w * 0.72f, h * 0.25f)
 
                     onDrawBehind {
                         drawPath(path = badgePath, brush = badgeBrush)
-                        drawPath(path = mPath, color = Color.White, style = mStroke)
+                        drawPath(path = tTopBarPath, color = Color.White, style = emblemStroke)
+                        drawPath(path = tStemPath, color = Color.White, style = emblemStroke)
                         drawCircle(color = dotColor, radius = dotRadius, center = dotCenter)
                     }
                 }
@@ -512,7 +514,8 @@ fun WelcomeScreen(
     lang: AppLanguage,
     darkMode: Boolean,
     onGetStarted: () -> Unit,
-    onToggleLanguage: () -> Unit
+    onToggleLanguage: () -> Unit,
+    onOpenPrivacyPolicy: () -> Unit = {}
 ) {
     SoftAuthWaveBackground(darkMode = darkMode) {
         Scaffold(
@@ -689,7 +692,7 @@ fun WelcomeScreen(
                     Spacer(modifier = Modifier.height(10.dp))
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(0.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         slides.indices.forEach { index ->
@@ -700,22 +703,29 @@ fun WelcomeScreen(
                             )
                             Box(
                                 modifier = Modifier
-                                    .width(dotWidth)
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(
-                                        if (isSelected) BrandPrimary else MaterialTheme.colorScheme.outline
-                                    )
+                                    .minimumInteractiveComponentSize()
+                                    .size(48.dp)
                                     .clickable(role = Role.Button) {
                                         pagerScope.launch {
                                             pagerState.animateScrollToPage(index)
                                         }
-                                    }
-                            )
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(dotWidth)
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(
+                                            if (isSelected) BrandPrimary else MaterialTheme.colorScheme.outline
+                                        )
+                                )
+                            }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(22.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     GradientPillButton(
                         text = MadadStrings.getStarted.get(lang),
@@ -724,7 +734,28 @@ fun WelcomeScreen(
                         modifier = Modifier.testTag("get_started_button")
                     )
 
-                    Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    TextButton(
+                        onClick = onOpenPrivacyPolicy,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("welcome_privacy_policy_link")
+                    ) {
+                        Text(
+                            text = if (lang == AppLanguage.UR) {
+                                "پرائیویسی پالیسی اور شرائط دیکھیں"
+                            } else {
+                                "Privacy Policy & Terms"
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
                 }
                     }
                 }
@@ -764,8 +795,8 @@ fun LoginScreen(
     var fullName by rememberSaveable { mutableStateOf("") }
     var phoneInput by rememberSaveable { mutableStateOf(initialPhone) }
     var emailInput by rememberSaveable { mutableStateOf(initialEmail) }
-    var passwordInput by rememberSaveable { mutableStateOf("") }
-    var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    var passwordInput by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
     var rememberMe by rememberSaveable { mutableStateOf(initialRememberMe) }
     var localError by remember { mutableStateOf<String?>(null) }
 
@@ -1694,7 +1725,7 @@ fun PhoneAuthScreen(
     }
 
     var phoneInput by rememberSaveable { mutableStateOf(initialPhone.ifBlank { "+92" }) }
-    var otpInput by rememberSaveable { mutableStateOf("") }
+    var otpInput by remember { mutableStateOf("") }
     var localError by remember { mutableStateOf<String?>(null) }
     var resendSecondsLeft by rememberSaveable(otpSentPhoneE164) { mutableIntStateOf(if (otpSentPhoneE164 != null) 60 else 0) }
 
@@ -2060,9 +2091,9 @@ fun ProviderCnicLoginScreen(
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var cnicDigits by rememberSaveable { mutableStateOf("") }
-    var passwordInput by rememberSaveable { mutableStateOf("") }
-    var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    var cnicDigits by remember { mutableStateOf("") }
+    var passwordInput by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
 

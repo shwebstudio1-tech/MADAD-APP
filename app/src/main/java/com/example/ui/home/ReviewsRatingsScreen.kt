@@ -415,7 +415,7 @@ private fun ReviewCardItem(review: Review) {
             .filter { it.isNotBlank() }
             .take(2)
             .joinToString("") { it.take(1).uppercase() }
-            .ifBlank { "M" }
+            .ifBlank { "T" }
     }
     Card(
         shape = RoundedCornerShape(18.dp),
@@ -456,7 +456,7 @@ private fun ReviewCardItem(review: Review) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = review.customerName.ifBlank { "MADAD Customer" },
+                        text = review.customerName.ifBlank { "Trust Service Customer" },
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.ExtraBold
                         ),

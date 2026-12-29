@@ -1,12 +1,16 @@
 package com.example
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,7 +37,9 @@ import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -80,16 +86,21 @@ import com.example.core.MadadNotificationManager
 import com.example.core.MadadStrings
 import com.example.core.ProviderCredentialMetadata
 import com.example.core.ThemeMode
+import com.example.core.configureAppCheck
 import com.example.data.firebase.EmailAuthManager
 import com.example.data.firebase.GoogleAuthManager
 import com.example.data.firebase.PhoneAuthManager
 import com.example.data.firebase.UiState
 import com.example.data.firebase.authStateFlow
 import com.example.data.model.Booking
+import com.example.data.model.DirectChatThread
 import com.example.data.model.UserRole
 import com.example.data.model.VerificationStatus
 import com.example.data.repository.MarketplaceRepository
 import com.example.ui.FoundationViewModel
+import com.example.ui.ai.AiMode
+import com.example.ui.ai.TrustAiAssistantSheet
+import com.example.ui.ai.TrustAiViewModel
 import com.example.ui.auth.LoginScreen
 import com.example.ui.auth.PhoneAuthScreen
 import com.example.ui.auth.ProviderCnicLoginScreen
@@ -112,6 +123,7 @@ import com.example.ui.home.EditProfileScreen
 import com.example.ui.home.FilterProvidersBottomSheet
 import com.example.ui.home.HelpSupportScreen
 import com.example.ui.home.HomeScreen
+import com.example.ui.home.JazzCashCheckoutScreen
 import com.example.ui.home.LocationSelectionScreen
 import com.example.ui.home.LogoutConfirmationScreen
 import com.example.ui.home.NotificationsCenterScreen
@@ -185,6 +197,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         MadadNotificationManager.createNotificationChannels(this)
         consumeDeepLinkIntent(intent)
         enableEdgeToEdge()
@@ -209,7 +222,12 @@ class MainActivity : ComponentActivity() {
     private fun consumeDeepLinkIntent(intent: Intent?) {
         if (intent == null) return
         val bookingId = intent.getStringExtra(MadadNotificationManager.EXTRA_BOOKING_ID)
-        val openNotifs = intent.getBooleanExtra(MadadNotificationManager.EXTRA_OPEN_NOTIFICATIONS, false)
+            ?.takeIf { it.isNotBlank() }
+            ?: intent.getStringExtra("relatedId")?.takeIf { it.isNotBlank() }
+        val openNotifs = intent.getBooleanExtra(MadadNotificationManager.EXTRA_OPEN_NOTIFICATIONS, false) ||
+            intent.getStringExtra(MadadNotificationManager.EXTRA_OPEN_NOTIFICATIONS)
+                .equals("true", ignoreCase = true) ||
+            !intent.getStringExtra("notifId").isNullOrBlank()
         if (!bookingId.isNullOrBlank()) {
             deepLinkBookingId.value = bookingId
         }
@@ -258,8 +276,9 @@ fun MadadAppRoot(
             val activeUser = remember(currentUser, verificationTick) {
                 Firebase.auth.currentUser ?: currentUser
             }
+            val isPhoneAuthUser = activeUser?.providerData?.any { it.providerId == "phone" } == true
             val isVerifiedUser = activeUser != null &&
-                (activeUser.isEmailVerified || !activeUser.phoneNumber.isNullOrBlank())
+                (activeUser.isEmailVerified || (isPhoneAuthUser && activeUser.email.isNullOrBlank()))
             val signedInWithGoogle = activeUser?.providerData?.any { it.providerId == "google.com" } == true
             val needsGooglePhoneOtp = signedInWithGoogle &&
                 activeUser?.phoneNumber.isNullOrBlank() == true &&
@@ -725,6 +744,12 @@ private fun ProviderAuthVerificationGate(
                             viewModel.saveProviderRegistration(registration, providerEmail) {
                                 step = ProviderOverlay.KYC
                             }
+                        },
+                        onCreateCustomCategory = { en, ur, icon ->
+                            viewModel.createCustomCategory(en, ur, icon)
+                        },
+                        onCreateCustomArea = { city, en, ur ->
+                            viewModel.createCustomArea(city, en, ur)
                         }
                     )
                 }
@@ -803,6 +828,7 @@ private fun AuthFlowHost(
     var verificationId by rememberSaveable { mutableStateOf<String?>(null) }
     var resendToken by remember { mutableStateOf<PhoneAuthProvider.ForceResendingToken?>(null) }
     var verifiedAwaitingCloudMeta by remember { mutableStateOf<ProviderCredentialMetadata?>(null) }
+    var showWelcomePrivacy by remember { mutableStateOf(false) }
 
     LaunchedEffect(initialAuthStep, initialSignUpMode, overrideInitialEmail) {
         if (initialAuthStep != null) {
@@ -849,6 +875,15 @@ private fun AuthFlowHost(
         infoMessage = null
     }
 
+    if (showWelcomePrivacy) {
+        PrivacyPolicyScreen(
+            lang = prefs.language,
+            onAcknowledge = { showWelcomePrivacy = false },
+            onBack = { showWelcomePrivacy = false }
+        )
+        return
+    }
+
     when (authStep) {
         AuthStep.WELCOME -> {
             WelcomeScreen(
@@ -859,7 +894,8 @@ private fun AuthFlowHost(
                     infoMessage = null
                     authStep = AuthStep.ROLE_SELECT
                 },
-                onToggleLanguage = onToggleLanguage
+                onToggleLanguage = onToggleLanguage,
+                onOpenPrivacyPolicy = { showWelcomePrivacy = true }
             )
         }
 
@@ -1085,6 +1121,16 @@ private fun AuthFlowHost(
     }
 }
 
+private data class DirectChatTarget(
+    val chatId: String,
+    val customerId: String,
+    val providerId: String,
+    val customerName: String,
+    val providerName: String,
+    val providerPhone: String?,
+    val serviceTitle: String
+)
+
 @Composable
 private fun MadadMainShell(
     viewModel: FoundationViewModel,
@@ -1094,8 +1140,10 @@ private fun MadadMainShell(
     deepLinkOpenNotifications: Boolean = false,
     onConsumeDeepLink: () -> Unit = {},
     onClearPendingIntendedRole: () -> Unit = {},
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onRequireSignIn: (step: AuthStep, signUpMode: Boolean) -> Unit = { _, _ -> }
 ) {
+    val isGuest = currentUserId.isBlank()
     val context = LocalContext.current
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val profileState by viewModel.userProfileState.collectAsStateWithLifecycle()
@@ -1104,10 +1152,13 @@ private fun MadadMainShell(
     val providersState by viewModel.providersState.collectAsStateWithLifecycle()
     val customerBookingsState by viewModel.customerBookingsState.collectAsStateWithLifecycle()
     val notificationsState by viewModel.notificationsState.collectAsStateWithLifecycle()
+    val directChatsState by viewModel.directChatsState.collectAsStateWithLifecycle()
     val myProviderState by viewModel.myProviderState.collectAsStateWithLifecycle()
     val myServicesState by viewModel.myServicesState.collectAsStateWithLifecycle()
     val providerBookingsState by viewModel.providerBookingsState.collectAsStateWithLifecycle()
     val withdrawalsState by viewModel.withdrawalsState.collectAsStateWithLifecycle()
+    val providerWalletState by viewModel.providerWalletState.collectAsStateWithLifecycle()
+    val providerPaymentRecordsState by viewModel.providerPaymentRecordsState.collectAsStateWithLifecycle()
     val selectedProviderServicesState by viewModel.selectedProviderServices.collectAsStateWithLifecycle()
     val trackingEventsState by viewModel.trackingEventsState.collectAsStateWithLifecycle()
     val chatMessagesState by viewModel.chatMessagesState.collectAsStateWithLifecycle()
@@ -1143,6 +1194,7 @@ private fun MadadMainShell(
     val customerBookings = (customerBookingsState as? UiState.Success)?.data.orEmpty()
     val providerBookings = (providerBookingsState as? UiState.Success)?.data.orEmpty()
     val notifications = (notificationsState as? UiState.Success)?.data.orEmpty()
+    val directChats = (directChatsState as? UiState.Success)?.data.orEmpty()
     val activeLinkedDeviceCount = (linkedDevicesState as? UiState.Success)?.data
         ?.count { !it.revoked } ?: 1
     val unreadCount = notifications.count { !it.readFlag }
@@ -1176,8 +1228,12 @@ private fun MadadMainShell(
     var showLogoutConfirmScreen by remember { mutableStateOf(false) }
     var trackingBooking by remember { mutableStateOf<Booking?>(null) }
     var chatBooking by remember { mutableStateOf<Booking?>(null) }
+    var activeDirectChat by remember { mutableStateOf<DirectChatTarget?>(null) }
     var localProfilePhotoUri by remember { mutableStateOf<Uri?>(null) }
     var showQuickAddServiceDialog by remember { mutableStateOf(false) }
+    var activeJazzCashCheckoutUrl by remember { mutableStateOf<String?>(null) }
+    var showAiAssistantSheet by remember { mutableStateOf(false) }
+    val aiViewModel: TrustAiViewModel = viewModel()
 
     fun openBookingForProvider(provider: com.example.data.model.ProviderProfile) {
         viewModel.clearBookingSubmitError()
@@ -1188,17 +1244,94 @@ private fun MadadMainShell(
     }
 
     fun openTrackingFor(booking: Booking) {
+        if (isGuest) {
+            onRequireSignIn(AuthStep.LOGIN, false)
+            return
+        }
         viewModel.loadTrackingForBooking(booking)
         trackingBooking = booking
     }
 
     fun openChatFor(booking: Booking) {
+        if (isGuest) {
+            onRequireSignIn(AuthStep.LOGIN, false)
+            return
+        }
+        activeDirectChat = null
         viewModel.loadChatForBooking(booking)
         chatBooking = booking
     }
 
-    LaunchedEffect(currentUserId) {
-        viewModel.syncCurrentFcmToken()
+    fun openDirectChat(target: DirectChatTarget) {
+        if (isGuest) {
+            onRequireSignIn(AuthStep.LOGIN, false)
+            return
+        }
+        chatBooking = null
+        trackingBooking = null
+        viewModel.loadDirectChat(target.chatId, target.customerId, target.providerId)
+        activeDirectChat = target
+    }
+
+    fun openDirectChatById(chatId: String): Boolean {
+        val thread = directChats.firstOrNull { it.id == chatId }
+        if (thread != null) {
+            openDirectChat(
+                DirectChatTarget(
+                    chatId = thread.id,
+                    customerId = thread.customerId,
+                    providerId = thread.providerId,
+                    customerName = thread.customerName.ifBlank { "Customer" },
+                    providerName = thread.providerName.ifBlank { "Provider" },
+                    providerPhone = thread.providerPhone.ifBlank { null },
+                    serviceTitle = thread.serviceTitle.ifBlank { MadadStrings.directChatSubtitle.get(lang) }
+                )
+            )
+            return true
+        }
+        val parts = chatId.split("__")
+        if (parts.size == 2 && (parts[0] == currentUserId || parts[1] == currentUserId)) {
+            val prov = providers.firstOrNull { it.userId == parts[1] || it.id == parts[1] }
+            openDirectChat(
+                DirectChatTarget(
+                    chatId = chatId,
+                    customerId = parts[0],
+                    providerId = parts[1],
+                    customerName = if (currentUserId == parts[0]) userProfile?.displayName?.ifBlank { "Customer" } ?: "Customer" else "Customer",
+                    providerName = prov?.displayName?.ifBlank { "Provider" } ?: "Provider",
+                    providerPhone = prov?.publicContactPhone(),
+                    serviceTitle = MadadStrings.directChatSubtitle.get(lang)
+                )
+            )
+            return true
+        }
+        return false
+    }
+
+    var notifPermissionAskedThisSession by rememberSaveable { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            MadadNotificationManager.createNotificationChannels(context)
+            if (!isGuest) {
+                viewModel.syncCurrentFcmToken()
+            }
+        }
+    }
+
+    LaunchedEffect(currentUserId, isGuest) {
+        if (!isGuest) {
+            MadadNotificationManager.createNotificationChannels(context)
+            viewModel.syncCurrentFcmToken()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !notifPermissionAskedThisSession &&
+                !MadadNotificationManager.hasNotificationPermission(context)
+            ) {
+                notifPermissionAskedThisSession = true
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
     }
 
     LaunchedEffect(userProfile?.avatarMediaId) {
@@ -1224,10 +1357,14 @@ private fun MadadMainShell(
         }
     }
 
-    LaunchedEffect(deepLinkBookingId, deepLinkOpenNotifications, customerBookings, providerBookings) {
+    LaunchedEffect(deepLinkBookingId, deepLinkOpenNotifications, customerBookings, providerBookings, directChats) {
         if (deepLinkBookingId == null && !deepLinkOpenNotifications) return@LaunchedEffect
         val targetId = deepLinkBookingId
         if (!targetId.isNullOrBlank()) {
+            if (targetId.contains("__") && openDirectChatById(targetId)) {
+                onConsumeDeepLink()
+                return@LaunchedEffect
+            }
             val custMatch = customerBookings.firstOrNull { it.id == targetId }
             val provMatch = providerBookings.firstOrNull { it.id == targetId }
             if (custMatch != null) {
@@ -1247,6 +1384,13 @@ private fun MadadMainShell(
     }
 
     fun handleRoleSwitch(targetRole: UserRole) {
+        if (isGuest) {
+            onRequireSignIn(
+                if (targetRole == UserRole.PROVIDER) AuthStep.ROLE_SELECT else AuthStep.LOGIN,
+                targetRole == UserRole.PROVIDER
+            )
+            return
+        }
         if (targetRole == UserRole.PROVIDER && myProvider == null) {
             viewModel.clearProviderActionError()
             providerOverlay = ProviderOverlay.ONBOARDING
@@ -1258,6 +1402,64 @@ private fun MadadMainShell(
                 activeTab = MainTab.HOME
             }
         }
+    }
+
+    val currentDirectChat = activeDirectChat
+    if (currentDirectChat != null) {
+        val liveThread = directChats.firstOrNull { it.id == currentDirectChat.chatId }
+        val resolvedCustomerName = liveThread?.customerName?.ifBlank { null } ?: currentDirectChat.customerName
+        val resolvedProviderName = liveThread?.providerName?.ifBlank { null } ?: currentDirectChat.providerName
+        val resolvedServiceTitle = liveThread?.serviceTitle?.ifBlank { null } ?: currentDirectChat.serviceTitle
+        val matchingProvider = providers.firstOrNull {
+            it.userId == currentDirectChat.providerId || it.id == currentDirectChat.providerId
+        }
+        val isCurrentUserProvider = currentUserId == currentDirectChat.providerId
+        val otherName = if (isCurrentUserProvider) resolvedCustomerName else resolvedProviderName
+        val otherPhone = if (isCurrentUserProvider) {
+            null
+        } else {
+            currentDirectChat.providerPhone?.ifBlank { null }
+                ?: matchingProvider?.publicContactPhone()
+        }
+        val syntheticBooking = remember(currentDirectChat, resolvedServiceTitle) {
+            Booking(
+                id = currentDirectChat.chatId,
+                customerId = currentDirectChat.customerId,
+                customerName = resolvedCustomerName,
+                providerId = currentDirectChat.providerId,
+                providerName = resolvedProviderName,
+                serviceTitle = resolvedServiceTitle,
+                areaLabel = ""
+            )
+        }
+        BookingChatScreen(
+            lang = lang,
+            booking = syntheticBooking,
+            currentUserId = currentUserId,
+            otherPartyName = otherName,
+            otherPartyPhone = otherPhone,
+            messagesState = chatMessagesState,
+            sendBusy = chatSendBusy,
+            isDirectChat = true,
+            onBack = { activeDirectChat = null },
+            onSendMessage = { text, type, locLabel ->
+                viewModel.sendDirectChatMessage(
+                    chatId = currentDirectChat.chatId,
+                    customerId = currentDirectChat.customerId,
+                    providerId = currentDirectChat.providerId,
+                    customerName = resolvedCustomerName,
+                    providerName = resolvedProviderName,
+                    providerPhone = otherPhone ?: currentDirectChat.providerPhone,
+                    serviceTitle = resolvedServiceTitle,
+                    text = text,
+                    messageType = type,
+                    locationLabel = locLabel
+                ) { errMsg ->
+                    android.widget.Toast.makeText(context, errMsg, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+        return
     }
 
     val activeChatTarget = chatBooking
@@ -1326,8 +1528,8 @@ private fun MadadMainShell(
             },
             onSubmitReview = { rating, comment, onDone ->
                 viewModel.submitBookingReview(liveTrackingBooking, rating, comment) { res ->
-                    onDone()
                     res.onSuccess {
+                        onDone()
                         scope.launch {
                             snackbarHostState.showSnackbar(MadadStrings.reviewSubmittedToast.get(lang))
                         }
@@ -1337,6 +1539,15 @@ private fun MadadMainShell(
                         }
                     }
                 }
+            },
+            onChooseAnotherProvider = {
+                val targetCategory = matchingProvider?.categoryIds?.firstOrNull().orEmpty()
+                trackingBooking = null
+                viewModel.selectCategory(targetCategory)
+                activeTab = MainTab.CATEGORIES
+            },
+            onReleaseEscrow = { onDone ->
+                viewModel.releaseEscrowByBuyer(liveTrackingBooking, onDone)
             }
         )
         return
@@ -1357,6 +1568,9 @@ private fun MadadMainShell(
             onSaveGpsLocation = { areaId, lat, lng, address ->
                 viewModel.saveGpsLocation(areaId, lat, lng, address)
             },
+            onCreateCustomArea = if (!isGuest) {
+                { city, en, ur -> viewModel.createCustomArea(city, en, ur) }
+            } else null,
             onBack = { showLocationScreen = false },
             onConfirmLocation = { pickedId ->
                 viewModel.selectArea(pickedId)
@@ -1364,10 +1578,10 @@ private fun MadadMainShell(
                 if (customerBookingStep == CustomerBookingStep.CONFIRM && draft != null) {
                     val pickedArea = areas.firstOrNull { it.id == pickedId }
                     val newLabel = pickedArea?.let {
-                        "${if (lang == AppLanguage.UR) it.nameUr else it.nameEn}, ${com.example.core.LocationHelper.cityDisplayName(it.city, lang)}"
+                        "${it.localizedName(lang)}, ${com.example.core.LocationHelper.cityDisplayName(it.city, lang)}"
                     } ?: MadadStrings.allMardanAreas.get(lang)
                     bookingDraft = draft.copy(
-                        areaId = pickedId.ifBlank { "sheikh_maltoon" },
+                        areaId = pickedId,
                         areaLabel = newLabel
                     )
                 }
@@ -1388,14 +1602,18 @@ private fun MadadMainShell(
             onMarkRead = { viewModel.markNotificationRead(it) },
             onClearAll = { viewModel.clearAllNotifications() },
             onOpenRelatedBooking = { relatedId ->
-                val custMatch = customerBookings.firstOrNull { it.id == relatedId }
-                val provMatch = providerBookings.firstOrNull { it.id == relatedId }
-                if (custMatch != null) {
+                if (relatedId.contains("__") && openDirectChatById(relatedId)) {
                     showNotificationsScreen = false
-                    openTrackingFor(custMatch)
-                } else if (provMatch != null) {
-                    showNotificationsScreen = false
-                    openChatFor(provMatch)
+                } else {
+                    val custMatch = customerBookings.firstOrNull { it.id == relatedId }
+                    val provMatch = providerBookings.firstOrNull { it.id == relatedId }
+                    if (custMatch != null) {
+                        showNotificationsScreen = false
+                        openTrackingFor(custMatch)
+                    } else if (provMatch != null) {
+                        showNotificationsScreen = false
+                        openChatFor(provMatch)
+                    }
                 }
             },
             onPushPermissionGranted = { viewModel.syncCurrentFcmToken() }
@@ -1473,7 +1691,12 @@ private fun MadadMainShell(
             submitBusy = supportSubmitBusy,
             submitError = supportSubmitError,
             onSubmitTicket = { reason, desc, bookingId, onDone ->
-                viewModel.submitSupportComplaint(reason, desc, bookingId, onDone)
+                if (isGuest) {
+                    showHelpSupportScreen = false
+                    onRequireSignIn(AuthStep.LOGIN, false)
+                } else {
+                    viewModel.submitSupportComplaint(reason, desc, bookingId, onDone)
+                }
             },
             onBack = {
                 viewModel.clearSupportSubmitError()
@@ -1545,7 +1768,12 @@ private fun MadadMainShell(
             reviewsState = reviewsState,
             customerBookingsState = customerBookingsState,
             onSubmitReview = { booking, stars, comment, onDone ->
-                viewModel.submitBookingReview(booking, stars, comment, onDone)
+                if (isGuest) {
+                    showReviewsScreen = false
+                    onRequireSignIn(AuthStep.LOGIN, false)
+                } else {
+                    viewModel.submitBookingReview(booking, stars, comment, onDone)
+                }
             },
             onBack = { showReviewsScreen = false }
         )
@@ -1610,6 +1838,12 @@ private fun MadadMainShell(
                     viewModel.saveProviderRegistration(registration, providerEmail) {
                         providerOverlay = ProviderOverlay.KYC
                     }
+                },
+                onCreateCustomCategory = { en, ur, icon ->
+                    viewModel.createCustomCategory(en, ur, icon)
+                },
+                onCreateCustomArea = { city, en, ur ->
+                    viewModel.createCustomArea(city, en, ur)
                 }
             )
             return
@@ -1649,35 +1883,31 @@ private fun MadadMainShell(
         }
 
         ProviderOverlay.WITHDRAWAL -> {
+            val serverAvailablePkr = (providerWalletState as? UiState.Success)?.data?.availableBalancePkr
+                ?: withdrawalAvailableBalancePkr
             WithdrawalRequestScreen(
                 lang = lang,
-                availableBalancePkr = withdrawalAvailableBalancePkr,
+                availableBalancePkr = serverAvailablePkr.coerceAtLeast(0L),
                 defaultAccountPhone = myProvider?.phoneE164.orEmpty(),
-                savedDefaultMethod = prefs.savedPayoutMethod,
-                savedDefaultAccount = prefs.savedPayoutAccount,
-                savedDefaultBank = prefs.savedPayoutBank,
-                savedDefaultTitle = prefs.savedPayoutTitle,
                 isBusy = providerActionBusy,
                 serverError = providerActionError,
-                onBack = {
-                    viewModel.clearProviderActionError()
-                    providerOverlay = ProviderOverlay.NONE
-                },
-                onSubmitWithdrawal = { amountPkr, feePkr, method, accountLabel, accountRaw, bankName, holderTitle ->
+                onBack = { providerOverlay = ProviderOverlay.NONE },
+                onSubmitWithdrawal = { amountPkr, feePkr, method, accountLabel, rawAccount, bankName, holderTitle ->
                     viewModel.submitWithdrawalRequest(
                         amountPkr = amountPkr,
                         feePkr = feePkr,
                         method = method,
                         accountLabel = accountLabel,
-                        payoutAccountRaw = accountRaw,
+                        payoutAccountRaw = rawAccount,
                         payoutBankName = bankName,
                         payoutHolderTitle = holderTitle
                     ) {
+                        android.widget.Toast.makeText(
+                            context,
+                            MadadStrings.withdrawalSubmittedToast.get(lang),
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
                         providerOverlay = ProviderOverlay.NONE
-                        activeProviderTab = ProviderTab.WALLET
-                        scope.launch {
-                            snackbarHostState.showSnackbar(MadadStrings.withdrawalSubmittedToast.get(lang))
-                        }
                     }
                 }
             )
@@ -1695,7 +1925,10 @@ private fun MadadMainShell(
                     isBusy = providerActionBusy,
                     onBack = { providerOverlay = ProviderOverlay.NONE },
                     onSaveService = { svc, onDone -> viewModel.saveProviderService(svc, onDone) },
-                    onDeleteService = { viewModel.deleteProviderService(it) }
+                    onDeleteService = { viewModel.deleteProviderService(it) },
+                    onCreateCustomCategory = { en, ur, icon ->
+                        viewModel.createCustomCategory(en, ur, icon)
+                    }
                 )
                 return
             } else {
@@ -1729,6 +1962,36 @@ private fun MadadMainShell(
                         bookingDraft = draft
                         customerBookingStep = CustomerBookingStep.CONFIRM
                     },
+                    onOpenDirectChat = {
+                        if (isGuest) {
+                            onRequireSignIn(AuthStep.LOGIN, false)
+                            return@BookingDetailsScreen
+                        }
+                        val providerUid = prov.userId.ifBlank { prov.id }
+                        if (providerUid.isBlank() || providerUid == currentUserId) {
+                            android.widget.Toast.makeText(
+                                context,
+                                MadadStrings.directChatSelfError.get(lang),
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                            return@BookingDetailsScreen
+                        }
+                        val primaryCat = categories.firstOrNull { it.id == prov.categoryIds.firstOrNull() }
+                        val serviceLabel = primaryCat?.localizedName(lang)
+                            ?: prov.displayName
+                        openDirectChat(
+                            DirectChatTarget(
+                                chatId = "${currentUserId}__${providerUid}",
+                                customerId = currentUserId,
+                                providerId = providerUid,
+                                customerName = userProfile?.displayName?.ifBlank { "Customer" } ?: "Customer",
+                                providerName = prov.displayName.ifBlank { "Provider" },
+                                providerPhone = prov.publicContactPhone(),
+                                serviceTitle = serviceLabel
+                            )
+                        )
+                    },
+                    onRetryServices = { viewModel.loadServicesForProvider(prov) },
                     reviews = providerReviews
                 )
                 return
@@ -1771,6 +2034,10 @@ private fun MadadMainShell(
                     submitError = bookingSubmitError,
                     onBack = { customerBookingStep = CustomerBookingStep.CONFIRM },
                     onSubmitBooking = { method, optionLabel, finalPricePkr, paymentChannel, paymentReference, receiptUri ->
+                        if (isGuest) {
+                            onRequireSignIn(AuthStep.LOGIN, false)
+                            return@PaymentMethodScreen
+                        }
                         viewModel.createCustomerBooking(
                             provider = draft.provider,
                             serviceId = draft.serviceId,
@@ -1784,18 +2051,50 @@ private fun MadadMainShell(
                             estimatedPricePkr = finalPricePkr,
                             preferredAtText = listOf(draft.selectedDateLabel, draft.selectedTimeLabel)
                                 .filter { it.isNotBlank() }
-                                .joinToString(" • ")
-                                .ifBlank { if (lang == AppLanguage.UR) "جلد از جلد" else "As soon as possible" },
+                                .joinToString(" • "),
                             context = context,
                             paymentChannel = paymentChannel,
                             paymentReference = paymentReference,
-                            receiptUri = receiptUri
+                            receiptUri = receiptUri,
+                            idempotencyKey = draft.idempotencyKey
                         ) { newBookingId ->
                             createdBookingId = newBookingId
-                            customerBookingStep = CustomerBookingStep.SUCCESS
+                            if (method == com.example.data.model.PaymentMethod.JAZZCASH_ESCROW) {
+                                viewModel.startJazzCashCheckout(
+                                    bookingId = newBookingId,
+                                    onCheckoutUrl = { checkoutUrl ->
+                                        activeJazzCashCheckoutUrl = checkoutUrl
+                                    },
+                                    onError = { errMsg ->
+                                        scope.launch { snackbarHostState.showSnackbar(errMsg) }
+                                    }
+                                )
+                            } else {
+                                customerBookingStep = CustomerBookingStep.SUCCESS
+                            }
                         }
                     }
                 )
+                val checkoutUrl = activeJazzCashCheckoutUrl
+                if (checkoutUrl != null) {
+                    JazzCashCheckoutScreen(
+                        lang = lang,
+                        checkoutUrl = checkoutUrl,
+                        onResult = { status, _, _ ->
+                            activeJazzCashCheckoutUrl = null
+                            if (status.equals("HELD", ignoreCase = true) || status.equals("RELEASED", ignoreCase = true)) {
+                                customerBookingStep = CustomerBookingStep.SUCCESS
+                            } else {
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(MadadStrings.escrowFailedLabel.get(lang))
+                                }
+                            }
+                        },
+                        onCancel = {
+                            activeJazzCashCheckoutUrl = null
+                        }
+                    )
+                }
                 return
             } else {
                 customerBookingStep = CustomerBookingStep.NONE
@@ -1854,6 +2153,54 @@ private fun MadadMainShell(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        floatingActionButton = {
+            val isOverlayOpen = activeJazzCashCheckoutUrl != null ||
+                chatBooking != null ||
+                activeDirectChat != null ||
+                trackingBooking != null ||
+                providerOverlay != ProviderOverlay.NONE ||
+                customerBookingStep != CustomerBookingStep.NONE ||
+                showLocationScreen ||
+                showNotificationsScreen ||
+                showEditProfileScreen ||
+                showSecurityCenterScreen ||
+                showHelpSupportScreen ||
+                showPrivacyTermsScreen ||
+                showTermsScreen ||
+                showPrivacyPolicyScreen ||
+                showAvailabilityScreen ||
+                showReviewsScreen ||
+                showAppSettingsScreen ||
+                showSelectLanguageScreen ||
+                showAboutAppScreen ||
+                showLogoutConfirmScreen
+            if (!isOverlayOpen) {
+                val aiButtonLabel = if (isProviderActive) {
+                    if (lang == AppLanguage.UR) "پرووائیڈر AI" else "Provider AI"
+                } else {
+                    if (lang == AppLanguage.UR) "AI مددگار" else "Ask AI"
+                }
+                ExtendedFloatingActionButton(
+                    onClick = { showAiAssistantSheet = true },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = aiButtonLabel
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = aiButtonLabel,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    },
+                    containerColor = if (isProviderActive) BrandSecondary else BrandPrimary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.testTag("trust_ai_fab")
+                )
+            }
+        },
         bottomBar = {
             NavigationBar(
                 containerColor = MaterialTheme.colorScheme.surface,
@@ -2023,6 +2370,8 @@ private fun MadadMainShell(
                                 categories = categories,
                                 bookingsState = providerBookingsState,
                                 withdrawalsState = withdrawalsState,
+                                walletState = providerWalletState,
+                                paymentRecordsState = providerPaymentRecordsState,
                                 unreadNotificationCount = unreadCount,
                                 onBackToDashboard = { activeProviderTab = ProviderTab.DASHBOARD },
                                 onOpenNotifications = { showNotificationsScreen = true },
@@ -2126,7 +2475,10 @@ private fun MadadMainShell(
                                 filters = filters,
                                 unreadNotificationCount = unreadCount,
                                 onOpenAreaPicker = { showLocationScreen = true },
-                                onOpenNotifications = { showNotificationsScreen = true },
+                                onOpenNotifications = {
+                                    if (isGuest) onRequireSignIn(AuthStep.LOGIN, false)
+                                    else showNotificationsScreen = true
+                                },
                                 onOpenFilterSheet = { showFilterSheet = true },
                                 onSearchQueryChange = { viewModel.updateSearchQuery(it) },
                                 onExploreCategories = {
@@ -2143,7 +2495,9 @@ private fun MadadMainShell(
                                     showHelpSupportScreen = true
                                 },
                                 hasProviderProfile = myProvider != null,
-                                onOpenProviderMode = { handleRoleSwitch(UserRole.PROVIDER) }
+                                onOpenProviderMode = { handleRoleSwitch(UserRole.PROVIDER) },
+                                isGuest = isGuest,
+                                onRequireSignIn = { onRequireSignIn(AuthStep.LOGIN, false) }
                             )
                         }
 
@@ -2193,15 +2547,24 @@ private fun MadadMainShell(
                                 deleteAccountBusy = deleteAccountBusy,
                                 localPhotoUri = localProfilePhotoUri,
                                 avatarBase64 = mediaBase64Cache[userProfile?.avatarMediaId],
-                                onOpenNotifications = { showNotificationsScreen = true },
+                                onOpenNotifications = {
+                                    if (isGuest) onRequireSignIn(AuthStep.LOGIN, false)
+                                    else showNotificationsScreen = true
+                                },
                                 onOpenEditProfile = {
-                                    viewModel.clearProfileSaveError()
-                                    showEditProfileScreen = true
+                                    if (isGuest) onRequireSignIn(AuthStep.LOGIN, false)
+                                    else {
+                                        viewModel.clearProfileSaveError()
+                                        showEditProfileScreen = true
+                                    }
                                 },
                                 onOpenAreaPicker = { showLocationScreen = true },
                                 onOpenSecurityCenter = {
-                                    viewModel.clearSecurityActionError()
-                                    showSecurityCenterScreen = true
+                                    if (isGuest) onRequireSignIn(AuthStep.LOGIN, false)
+                                    else {
+                                        viewModel.clearSecurityActionError()
+                                        showSecurityCenterScreen = true
+                                    }
                                 },
                                 onOpenHelpSupport = {
                                     viewModel.clearSupportSubmitError()
@@ -2212,8 +2575,11 @@ private fun MadadMainShell(
                                 onOpenPrivacyPolicy = { showPrivacyPolicyScreen = true },
                                 onOpenReviews = { showReviewsScreen = true },
                                 onOpenAvailability = {
-                                    viewModel.clearProviderActionError()
-                                    showAvailabilityScreen = true
+                                    if (isGuest) onRequireSignIn(AuthStep.LOGIN, false)
+                                    else {
+                                        viewModel.clearProviderActionError()
+                                        showAvailabilityScreen = true
+                                    }
                                 },
                                 onOpenAppSettings = { showAppSettingsScreen = true },
                                 onOpenSelectLanguage = { showSelectLanguageScreen = true },
@@ -2222,15 +2588,29 @@ private fun MadadMainShell(
                                 onToggleDarkMode = { viewModel.toggleDarkMode(it) },
                                 onSwitchRole = { handleRoleSwitch(it) },
                                 onOpenBecomeProvider = {
-                                    viewModel.clearProviderActionError()
-                                    providerOverlay = ProviderOverlay.ONBOARDING
+                                    if (isGuest) onRequireSignIn(AuthStep.ROLE_SELECT, true)
+                                    else {
+                                        viewModel.clearProviderActionError()
+                                        providerOverlay = ProviderOverlay.ONBOARDING
+                                    }
                                 },
                                 onOpenKycVerification = {
-                                    viewModel.clearProviderActionError()
-                                    providerOverlay = ProviderOverlay.KYC
+                                    if (isGuest) onRequireSignIn(AuthStep.LOGIN, false)
+                                    else {
+                                        viewModel.clearProviderActionError()
+                                        providerOverlay = ProviderOverlay.KYC
+                                    }
                                 },
-                                onOpenManageServices = { providerOverlay = ProviderOverlay.SERVICES },
-                                onSignOut = { showLogoutConfirmScreen = true },
+                                onOpenManageServices = {
+                                    if (isGuest) onRequireSignIn(AuthStep.LOGIN, false)
+                                    else providerOverlay = ProviderOverlay.SERVICES
+                                },
+                                isGuest = isGuest,
+                                onRequireSignIn = { onRequireSignIn(AuthStep.LOGIN, false) },
+                                onSignOut = {
+                                    if (isGuest) onRequireSignIn(AuthStep.LOGIN, false)
+                                    else showLogoutConfirmScreen = true
+                                },
                                 onDeleteAccount = {
                                     viewModel.deleteAccount(
                                         onSuccess = {
@@ -2262,7 +2642,11 @@ private fun MadadMainShell(
             lang = lang,
             initialService = null,
             defaultCategoryId = defaultCat,
+            categories = categories,
             isBusy = providerActionBusy,
+            onCreateCustomCategory = { en, ur, icon ->
+                viewModel.createCustomCategory(en, ur, icon)
+            },
             onDismiss = { showQuickAddServiceDialog = false },
             onSave = { svc ->
                 viewModel.saveProviderService(svc) {
@@ -2284,6 +2668,68 @@ private fun MadadMainShell(
                 }
             },
             onDismiss = { showFilterSheet = false }
+        )
+    }
+
+    if (showAiAssistantSheet) {
+        val aiMode = if (isProviderActive) AiMode.PROVIDER else AiMode.BUYER
+        val walletData = (providerWalletState as? UiState.Success)?.data
+        val contextSummary = remember(
+            aiMode,
+            categories,
+            areas,
+            providers,
+            customerBookings,
+            providerBookings,
+            myProvider,
+            walletData
+        ) {
+            if (aiMode == AiMode.PROVIDER && myProvider != null) {
+                val catNames = myProvider.categoryIds.mapNotNull { id ->
+                    categories.firstOrNull { it.id == id }?.nameEn
+                }.take(5).joinToString(", ")
+                val areaNames = myProvider.coverageAreaIds.mapNotNull { id ->
+                    areas.firstOrNull { it.id == id }?.nameEn
+                }.take(5).joinToString(", ")
+                buildString {
+                    append("Role=Service Provider; Name=${myProvider.displayName}; ")
+                    append("Verification=${myProvider.verificationStatus}; ")
+                    append("Experience=${myProvider.experienceYears}y; ")
+                    append("Rating=${myProvider.ratingAvg} (${myProvider.reviewCount} reviews); ")
+                    append("CompletedJobs=${myProvider.completedCount}; ")
+                    append("ActiveBookings=${providerBookings.size}; ")
+                    if (catNames.isNotBlank()) append("Categories=[$catNames]; ")
+                    if (areaNames.isNotBlank()) append("Areas=[$areaNames]; ")
+                    if (myProvider.minRatePkr != null || myProvider.maxRatePkr != null) {
+                        append("RateRangePKR=${myProvider.minRatePkr ?: 0}-${myProvider.maxRatePkr ?: 0}; ")
+                    }
+                    if (walletData != null) {
+                        append("WalletAvailablePKR=${walletData.availableBalancePkr}, ")
+                        append("EscrowHeldPKR=${walletData.heldBalancePkr}, ")
+                        append("TotalEarnedPKR=${walletData.totalEarnedPkr}")
+                    }
+                }
+            } else {
+                val verifiedCount = providers.count {
+                    it.verificationStatus.equals(VerificationStatus.VERIFIED.value, ignoreCase = true)
+                }
+                val catList = categories.take(12).joinToString(", ") { it.nameEn }
+                val areaList = areas.take(10).joinToString(", ") { it.nameEn }
+                buildString {
+                    append("Role=Buyer/Customer; ")
+                    append("AvailableProviders=${providers.size} (Verified=$verifiedCount); ")
+                    append("MyBookings=${customerBookings.size}; ")
+                    if (catList.isNotBlank()) append("ServiceCategories=[$catList]; ")
+                    if (areaList.isNotBlank()) append("ServiceAreas=[$areaList]")
+                }
+            }
+        }
+        TrustAiAssistantSheet(
+            mode = aiMode,
+            lang = lang,
+            contextSummary = contextSummary,
+            viewModel = aiViewModel,
+            onDismiss = { showAiAssistantSheet = false }
         )
     }
 }

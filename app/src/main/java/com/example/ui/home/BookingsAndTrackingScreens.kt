@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -110,8 +111,12 @@ import com.example.data.model.BookingEvent
 import com.example.data.model.BookingMessage
 import com.example.data.model.BookingMessageType
 import com.example.data.model.BookingStatus
+import com.example.data.model.EscrowConfig
+import com.example.data.model.EscrowStatus
+import com.example.data.model.PaymentMethod
 import com.example.data.model.ProviderProfile
 import com.example.data.model.ServiceCategory
+import com.example.data.model.VerificationStatus
 import com.example.ui.theme.BrandError
 import com.example.ui.theme.BrandPrimary
 import com.example.ui.theme.BrandPrimaryBright
@@ -148,8 +153,9 @@ fun BookingsTabScreen(
             }
             "COMPLETED" -> bookings.filter { it.status == BookingStatus.COMPLETED.value }
             "CANCELLED" -> bookings.filter {
-                it.status in listOf(BookingStatus.CANCELLED.value, BookingStatus.DECLINED.value, BookingStatus.DISPUTED.value)
+                it.status in listOf(BookingStatus.CANCELLED.value, BookingStatus.DECLINED.value)
             }
+            "DISPUTED" -> bookings.filter { it.status == BookingStatus.DISPUTED.value }
             else -> bookings
         }
     }
@@ -619,6 +625,8 @@ fun BookingTrackingScreen(
     onOpenChat: () -> Unit,
     onCustomerTransition: (newStatus: BookingStatus, note: String, confirmedTime: String?) -> Unit,
     onSubmitReview: (rating: Long, comment: String, onDone: () -> Unit) -> Unit,
+    onReleaseEscrow: (onDone: (Result<Unit>) -> Unit) -> Unit = {},
+    onChooseAnotherProvider: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -626,9 +634,14 @@ fun BookingTrackingScreen(
     val events = (eventsState as? UiState.Success)?.data.orEmpty()
     val category = categories.firstOrNull { provider?.categoryIds?.contains(it.id) == true }
     val visual = categoryVisualFor(category?.iconKey ?: "build")
-    val profession = category?.let { if (lang == AppLanguage.UR) it.nameUr else it.nameEn } ?: booking.serviceTitle
+    val profession = category?.localizedName(lang) ?: booking.serviceTitle
+    val contactPhone = (provider?.publicContactPhone()?.takeIf { it.isNotBlank() } ?: booking.providerPhone).orEmpty().trim()
 
     var showReviewDialog by remember { mutableStateOf(false) }
+    var showCancelConfirm by remember { mutableStateOf(false) }
+    var showReleaseConfirm by remember { mutableStateOf(false) }
+    var releaseBusy by remember { mutableStateOf(false) }
+    var pendingChooseAnotherAfterCancel by remember { mutableStateOf(false) }
 
     val statusEnum = BookingStatus.fromRaw(booking.status)
     val stepIndex = when (statusEnum) {
@@ -679,7 +692,7 @@ fun BookingTrackingScreen(
                                 type = "text/plain"
                                 putExtra(
                                     Intent.EXTRA_TEXT,
-                                    "MADAD Booking #${booking.id}: ${booking.serviceTitle} with ${booking.providerName} (${booking.areaLabel}) • Status: ${booking.status}"
+                                    "Trust Service Booking #${booking.id}: ${booking.serviceTitle} with ${booking.providerName} (${booking.areaLabel}) • Status: ${booking.status}"
                                 )
                             }
                             runCatching {
@@ -830,13 +843,15 @@ fun BookingTrackingScreen(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
-                                        Spacer(modifier = Modifier.width(5.dp))
-                                        Icon(
-                                            imageVector = Icons.Rounded.Verified,
-                                            contentDescription = null,
-                                            tint = BrandSecondary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                        if (provider?.verificationStatus == VerificationStatus.VERIFIED.value) {
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Icon(
+                                                imageVector = Icons.Rounded.Verified,
+                                                contentDescription = MadadStrings.verifiedBadgeLabel.get(lang),
+                                                tint = BrandSecondary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                     Text(
                                         text = "$profession • ${booking.areaLabel}",
@@ -975,6 +990,106 @@ fun BookingTrackingScreen(
                     }
                 }
 
+                // JazzCash Escrow Status & Buyer Release Card
+                if (booking.paymentMethod == PaymentMethod.JAZZCASH_ESCROW.value) {
+                    val escrow = EscrowStatus.fromRaw(booking.escrowStatus)
+                    val escrowLabel = when (escrow) {
+                        EscrowStatus.INITIATED -> MadadStrings.escrowInitiatedLabel.get(lang)
+                        EscrowStatus.HELD -> MadadStrings.escrowHeldLabel.get(lang)
+                        EscrowStatus.RELEASED -> MadadStrings.escrowReleasedLabel.get(lang)
+                        EscrowStatus.FAILED -> MadadStrings.escrowFailedLabel.get(lang)
+                        EscrowStatus.REFUNDED -> MadadStrings.escrowRefundedLabel.get(lang)
+                        else -> MadadStrings.escrowInitiatedLabel.get(lang)
+                    }
+                    val escrowTint = when (escrow) {
+                        EscrowStatus.HELD -> BrandPrimary
+                        EscrowStatus.RELEASED -> BrandSecondary
+                        EscrowStatus.FAILED -> BrandError
+                        EscrowStatus.REFUNDED -> BrandWarning
+                        else -> BrandWarning
+                    }
+                    val canBuyerRelease = statusEnum == BookingStatus.COMPLETED && escrow == EscrowStatus.HELD
+                    item(key = "tracking_escrow_card") {
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = escrowTint.copy(alpha = 0.08f)),
+                            border = BorderStroke(1.dp, escrowTint.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("tracking_escrow_card")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = MadadStrings.escrowBadgeTitle.get(lang),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = escrowTint
+                                    )
+                                    Text(
+                                        text = MadadStrings.formatPkr(booking.estimatedPricePkr, lang),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Text(
+                                    text = escrowLabel,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (!booking.paymentReference.isNullOrBlank()) {
+                                    Text(
+                                        text = "Ref: ${booking.paymentReference}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (canBuyerRelease) {
+                                    Button(
+                                        onClick = { if (!releaseBusy) showReleaseConfirm = true },
+                                        enabled = !releaseBusy,
+                                        shape = RoundedCornerShape(18.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = BrandSecondary),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("tracking_release_escrow_btn")
+                                    ) {
+                                        if (releaseBusy) {
+                                            CircularProgressIndicator(
+                                                color = Color.White,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CheckCircle,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = MadadStrings.confirmWorkReleaseBtn.get(lang),
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // 4-Step Live Status Timeline matching Image 4 Panel 2
                 item {
                     val requestedEvt = events.firstOrNull { it.newStatus == BookingStatus.REQUESTED.value }
@@ -1045,17 +1160,109 @@ fun BookingTrackingScreen(
                     }
                 }
 
+                // Call & WhatsApp buttons when provider contact is available
+                if (contactPhone.isNotBlank() && statusEnum != BookingStatus.CANCELLED) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    MadadStrings.launchSafeDialer(
+                                        context = context,
+                                        rawPhone = contactPhone,
+                                        unavailableMessage = MadadStrings.phoneUnavailableToast.get(lang)
+                                    )
+                                },
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("tracking_call_btn")
+                            ) {
+                                Text(MadadStrings.callProviderCta.get(lang), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Button(
+                                onClick = {
+                                    MadadStrings.launchWhatsAppChat(
+                                        context = context,
+                                        rawPhone = contactPhone,
+                                        prefilledText = "Assalam-o-Alaikum, regarding Trust Service booking ${booking.id}.",
+                                        unavailableMessage = MadadStrings.whatsappUnavailableToast.get(lang)
+                                    )
+                                },
+                                shape = RoundedCornerShape(18.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF16A34A),
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("tracking_whatsapp_btn")
+                            ) {
+                                Text(MadadStrings.whatsappProviderCta.get(lang), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+
+                // Choose Another Provider when karigar hasn't responded or declined
+                if (statusEnum == BookingStatus.REQUESTED || statusEnum == BookingStatus.DECLINED) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = MadadStrings.noReplyChooseAnotherHint.get(lang),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Button(
+                                    onClick = {
+                                        if (statusEnum == BookingStatus.DECLINED) {
+                                            onChooseAnotherProvider()
+                                        } else {
+                                            pendingChooseAnotherAfterCancel = true
+                                            showCancelConfirm = true
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(20.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("tracking_choose_another_btn")
+                                ) {
+                                    Text(
+                                        text = MadadStrings.chooseAnotherProviderCta.get(lang),
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (statusEnum == BookingStatus.REQUESTED || statusEnum == BookingStatus.ACCEPTED) {
                     item {
                         OutlinedButton(
                             onClick = {
-                                onCustomerTransition(BookingStatus.CANCELLED, "Cancelled by customer", null)
+                                pendingChooseAnotherAfterCancel = false
+                                showCancelConfirm = true
                             },
                             shape = RoundedCornerShape(22.dp),
                             border = BorderStroke(1.dp, BrandError.copy(alpha = 0.6f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(46.dp)
+                                .height(48.dp)
                                 .testTag("tracking_cancel_booking_btn")
                         ) {
                             Text(
@@ -1072,6 +1279,124 @@ fun BookingTrackingScreen(
         }
     }
 
+    if (showCancelConfirm) {
+        AlertDialog(
+            onDismissRequest = {
+                showCancelConfirm = false
+                pendingChooseAnotherAfterCancel = false
+            },
+            title = { Text(MadadStrings.confirmCancelTitle.get(lang), fontWeight = FontWeight.Bold) },
+            text = { Text(MadadStrings.confirmCancelBody.get(lang)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val chooseAnother = pendingChooseAnotherAfterCancel
+                        showCancelConfirm = false
+                        pendingChooseAnotherAfterCancel = false
+                        onCustomerTransition(BookingStatus.CANCELLED, "Cancelled by customer", null)
+                        if (chooseAnother) {
+                            onChooseAnotherProvider()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandError),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("tracking_confirm_cancel_btn")
+                ) {
+                    Text(MadadStrings.confirmActionBtn.get(lang), color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showCancelConfirm = false
+                        pendingChooseAnotherAfterCancel = false
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(MadadStrings.keepBookingBtn.get(lang))
+                }
+            }
+        )
+    }
+
+    if (showReleaseConfirm) {
+        val gross = booking.estimatedPricePkr
+        val comm = EscrowConfig.calculateCommissionPkr(gross)
+        val net = EscrowConfig.calculateProviderNetPkr(gross)
+        AlertDialog(
+            onDismissRequest = { if (!releaseBusy) showReleaseConfirm = false },
+            title = { Text(MadadStrings.confirmWorkReleaseTitle.get(lang), fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(MadadStrings.confirmWorkReleaseBody.get(lang))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Total Held: ${MadadStrings.formatPkr(gross, lang)}",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = "Platform Commission (${EscrowConfig.COMMISSION_PERCENT}%): -${MadadStrings.formatPkr(comm, lang)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "To Provider Wallet: ${MadadStrings.formatPkr(net, lang)}",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                color = BrandSecondary
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (releaseBusy) return@Button
+                        releaseBusy = true
+                        onReleaseEscrow { res ->
+                            releaseBusy = false
+                            showReleaseConfirm = false
+                            res.onSuccess {
+                                Toast.makeText(
+                                    context,
+                                    MadadStrings.escrowReleasedToast.get(lang),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }.onFailure { err ->
+                                Toast.makeText(
+                                    context,
+                                    err.message ?: "Unable to release payment.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    },
+                    enabled = !releaseBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandSecondary),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("tracking_confirm_release_escrow_btn")
+                ) {
+                    Text(MadadStrings.confirmActionBtn.get(lang), color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { if (!releaseBusy) showReleaseConfirm = false },
+                    enabled = !releaseBusy,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(MadadStrings.cancelLinkBtn.get(lang))
+                }
+            }
+        )
+    }
+
     if (showReviewDialog) {
         SubmitReviewDialog(
             lang = lang,
@@ -1080,11 +1405,6 @@ fun BookingTrackingScreen(
             onSubmit = { rating, comment ->
                 onSubmitReview(rating, comment) {
                     showReviewDialog = false
-                    Toast.makeText(
-                        context,
-                        MadadStrings.reviewSubmittedToast.get(lang),
-                        Toast.LENGTH_SHORT
-                    ).show()
                 }
             }
         )
@@ -1379,8 +1699,9 @@ private fun SubmitReviewDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSubmit(rating, comment.trim().ifBlank { "Good service on MADAD" }) },
-                colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary)
+                onClick = { onSubmit(rating, comment.trim()) },
+                colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Text(MadadStrings.submitReviewBtn.get(lang))
             }
@@ -1404,6 +1725,7 @@ fun BookingChatScreen(
     sendBusy: Boolean,
     onBack: () -> Unit,
     onSendMessage: (text: String, messageType: BookingMessageType, locationLabel: String?) -> Unit,
+    isDirectChat: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -1481,34 +1803,42 @@ fun BookingChatScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(BrandSecondary)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
+                                if (!isDirectChat) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(BrandSecondary)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                }
                                 Text(
-                                    text = "${MadadStrings.onlineLabel.get(lang)} • ${booking.serviceTitle}",
+                                    text = if (isDirectChat) {
+                                        "${MadadStrings.directChatSubtitle.get(lang)} • ${booking.serviceTitle}"
+                                    } else {
+                                        "${MadadStrings.onlineLabel.get(lang)} • ${booking.serviceTitle}"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = BrandSecondary,
+                                    color = if (isDirectChat) MaterialTheme.colorScheme.onSurfaceVariant else BrandSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
-                        CircularHeaderIconButton(
-                            icon = Icons.Outlined.Call,
-                            contentDescription = MadadStrings.callUserDesc.get(lang),
-                            onClick = {
-                                MadadStrings.launchSafeDialer(
-                                    context = context,
-                                    rawPhone = otherPartyPhone,
-                                    unavailableMessage = MadadStrings.phoneUnavailableToast.get(lang)
-                                )
-                            },
-                            testTag = "chat_call_btn"
-                        )
+                        if (!otherPartyPhone.isNullOrBlank()) {
+                            CircularHeaderIconButton(
+                                icon = Icons.Outlined.Call,
+                                contentDescription = MadadStrings.callUserDesc.get(lang),
+                                onClick = {
+                                    MadadStrings.launchSafeDialer(
+                                        context = context,
+                                        rawPhone = otherPartyPhone,
+                                        unavailableMessage = MadadStrings.phoneUnavailableToast.get(lang)
+                                    )
+                                },
+                                testTag = "chat_call_btn"
+                            )
+                        }
                     }
                 }
             }
@@ -1532,88 +1862,111 @@ fun BookingChatScreen(
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Quick Share Area Pill
-                        Surface(
-                            onClick = {
-                                onSendMessage(
-                                    "${MadadStrings.sharedLocationTitle.get(lang)}: ${booking.areaLabel}",
-                                    BookingMessageType.LOCATION,
-                                    booking.areaLabel
-                                )
-                            },
-                            shape = RoundedCornerShape(18.dp),
-                            color = BrandPrimary.copy(alpha = 0.10f),
-                            modifier = Modifier.testTag("chat_share_location_chip")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                        // Quick Share Area Pill (only when area label is known)
+                        if (booking.areaLabel.isNotBlank()) {
+                            Surface(
+                                onClick = {
+                                    onSendMessage(
+                                        "${MadadStrings.sharedLocationTitle.get(lang)}: ${booking.areaLabel}",
+                                        BookingMessageType.LOCATION,
+                                        booking.areaLabel
+                                    )
+                                },
+                                shape = RoundedCornerShape(18.dp),
+                                color = BrandPrimary.copy(alpha = 0.10f),
+                                modifier = Modifier.testTag("chat_share_location_chip")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.LocationOn,
-                                    contentDescription = null,
-                                    tint = BrandPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = MadadStrings.shareLocationChip.get(lang),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = BrandPrimary
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.LocationOn,
+                                        contentDescription = null,
+                                        tint = BrandPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = MadadStrings.shareLocationChip.get(lang),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = BrandPrimary
+                                    )
+                                }
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = draftText,
-                                onValueChange = { if (it.length <= 500) draftText = it },
-                                placeholder = {
-                                    Text(
-                                        text = MadadStrings.typeMessagePlaceholder.get(lang),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                shape = RoundedCornerShape(26.dp),
-                                maxLines = 3,
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = MaterialTheme.colorScheme.background,
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.background,
-                                    focusedBorderColor = BrandPrimary,
-                                    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("chat_message_input")
-                            )
-
-                            Surface(
-                                onClick = {
-                                    val clean = draftText.trim()
-                                    if (clean.isNotEmpty() && !sendBusy) {
-                                        onSendMessage(clean, BookingMessageType.TEXT, null)
-                                        draftText = ""
-                                    }
-                                },
-                                shape = CircleShape,
-                                color = if (draftText.isNotBlank()) BrandPrimary else BrandPrimary.copy(alpha = 0.4f),
-                                modifier = Modifier
-                                    .size(50.dp)
-                                    .testTag("chat_send_btn")
+                        val isChatOpen = isDirectChat || booking.status in listOf(
+                            BookingStatus.REQUESTED.value,
+                            BookingStatus.ACCEPTED.value,
+                            BookingStatus.TIME_PROPOSED.value,
+                            BookingStatus.IN_PROGRESS.value
+                        )
+                        if (isChatOpen) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.Send,
-                                        contentDescription = MadadStrings.sendMessageDesc.get(lang),
-                                        tint = Color.White,
-                                        modifier = Modifier.size(22.dp)
-                                    )
+                                OutlinedTextField(
+                                    value = draftText,
+                                    onValueChange = { if (it.length <= 500) draftText = it },
+                                    placeholder = {
+                                        Text(
+                                            text = MadadStrings.typeMessagePlaceholder.get(lang),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(26.dp),
+                                    maxLines = 3,
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = MaterialTheme.colorScheme.background,
+                                        unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                                        focusedBorderColor = BrandPrimary,
+                                        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("chat_message_input")
+                                )
+
+                                Surface(
+                                    onClick = {
+                                        val clean = draftText.trim()
+                                        if (clean.isNotEmpty() && !sendBusy) {
+                                            onSendMessage(clean, BookingMessageType.TEXT, null)
+                                            draftText = ""
+                                        }
+                                    },
+                                    shape = CircleShape,
+                                    color = if (draftText.isNotBlank()) BrandPrimary else BrandPrimary.copy(alpha = 0.4f),
+                                    modifier = Modifier
+                                        .size(50.dp)
+                                        .testTag("chat_send_btn")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                                            contentDescription = MadadStrings.sendMessageDesc.get(lang),
+                                            tint = Color.White,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
                                 }
+                            }
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = MadadStrings.payDirectlyOnVisitNote.get(lang),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(12.dp)
+                                )
                             }
                         }
                     }
@@ -1653,7 +2006,11 @@ fun BookingChatScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = MadadStrings.noMessagesYetNote.get(lang),
+                                text = if (isDirectChat) {
+                                    MadadStrings.directChatNoMessagesHint.get(lang)
+                                } else {
+                                    MadadStrings.noMessagesYetNote.get(lang)
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center

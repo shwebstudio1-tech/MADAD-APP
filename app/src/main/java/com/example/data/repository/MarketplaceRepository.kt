@@ -19,12 +19,18 @@ import com.example.data.model.BusinessType
 import com.example.data.model.Complaint
 import com.example.data.model.ComplaintStatus
 import com.example.data.model.DeviceType
+import com.example.data.model.DirectChatThread
+import com.example.data.model.EscrowConfig
+import com.example.data.model.EscrowStatus
 import com.example.data.model.LinkedDevice
 import com.example.data.model.MardanArea
 import com.example.data.model.MediaAsset
 import com.example.data.model.MediaPurpose
+import com.example.data.model.PaymentMethod
+import com.example.data.model.PaymentRecord
 import com.example.data.model.ProviderProfile
 import com.example.data.model.ProviderService
+import com.example.data.model.ProviderWallet
 import com.example.data.model.Review
 import com.example.data.model.SecurityAuditLog
 import com.example.data.model.SecurityEventType
@@ -32,6 +38,7 @@ import com.example.data.model.ServiceCategory
 import com.example.data.model.UserProfile
 import com.example.data.model.UserRole
 import com.example.data.model.VerificationStatus
+import com.example.data.model.WithdrawalMethod
 import com.example.data.model.WithdrawalRequest
 import com.example.data.model.WithdrawalStatus
 import com.google.firebase.Firebase
@@ -45,14 +52,20 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import com.google.firebase.messaging.FirebaseMessaging
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Date
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 class MarketplaceRepository(
     private val db: FirebaseFirestore,
@@ -120,13 +133,13 @@ class MarketplaceRepository(
             val displayName = user.displayName?.takeIf { it.isNotBlank() }
                 ?: user.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
                 ?: user.phoneNumber?.takeIf { it.isNotBlank() }
-                ?: "MADAD User"
+                ?: "Trust Service User"
             val newProfile = UserProfile(
                 uid = user.uid,
                 displayName = displayName.take(60),
                 email = user.email?.takeIf { it.isNotBlank() }?.take(120),
                 phoneE164 = user.phoneNumber?.takeIf { it.isNotBlank() }?.take(20),
-                preferredLang = if (preferredLang == "ur") "ur" else "en",
+                preferredLang = if (preferredLang in listOf("en", "ur", "ps")) preferredLang else "en",
                 selectedAreaId = selectedAreaId?.takeIf { it.isNotBlank() },
                 activeRole = UserRole.CUSTOMER.value,
                 providerEnabled = false,
@@ -157,7 +170,7 @@ class MarketplaceRepository(
         val docPath = "users/$uid"
         return try {
             val updates = buildMap<String, Any> {
-                if (preferredLang != null) put("preferredLang", if (preferredLang == "ur") "ur" else "en")
+                if (preferredLang != null) put("preferredLang", if (preferredLang in listOf("en", "ur", "ps")) preferredLang else "en")
                 if (selectedAreaId != null) put("selectedAreaId", selectedAreaId.take(64))
                 if (phoneE164 != null) put("phoneE164", phoneE164.take(20))
                 if (displayName != null && displayName.isNotBlank()) put("displayName", displayName.take(60))
@@ -177,7 +190,7 @@ class MarketplaceRepository(
     // --- CATALOG: CATEGORIES & MARDAN AREAS ---
 
     fun observeCategories(): Flow<List<ServiceCategory>> = flow {
-        val uid = requireUserId()
+        val uid = auth.currentUser?.uid.orEmpty()
         val path = "categories"
         emitAll(
             db.collection(path)
@@ -187,52 +200,173 @@ class MarketplaceRepository(
                         .sortedBy { it.sortOrder }
                 }
                 .catch { error ->
-                    logStreamError(error, OperationType.LIST, path, uid)
+                    if (uid.isNotBlank()) logStreamError(error, OperationType.LIST, path, uid)
                     throw error
                 }
         )
     }
 
     fun observeAreas(): Flow<List<MardanArea>> = flow {
-        val uid = requireUserId()
+        val uid = auth.currentUser?.uid.orEmpty()
         val path = "areas"
         emitAll(
             db.collection(path)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(MardanArea::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedBy { it.sortOrder }
+                        .filter { it.active && it.resolvedNameEn().isNotBlank() }
+                        .sortedWith(compareBy({ it.sortOrder }, { it.city.lowercase() }, { it.resolvedNameEn().lowercase() }))
                 }
                 .catch { error ->
-                    logStreamError(error, OperationType.LIST, path, uid)
+                    if (uid.isNotBlank()) logStreamError(error, OperationType.LIST, path, uid)
                     throw error
                 }
         )
     }
 
+    suspend fun createCustomArea(
+        city: String,
+        nameEn: String,
+        nameUr: String = ""
+    ): Result<MardanArea> {
+        requireUserId()
+        val cleanCity = city.trim().take(40)
+        val cleanEn = nameEn.trim().take(80)
+        if (cleanCity.length < 2) {
+            return Result.failure(IllegalArgumentException("City name must be at least 2 characters."))
+        }
+        if (cleanEn.length < 2) {
+            return Result.failure(IllegalArgumentException("Area name must be at least 2 characters."))
+        }
+        val cleanUr = nameUr.trim().ifBlank { cleanEn }.take(80)
+        val citySlug = cleanCity.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(14).ifBlank { "city" }
+        val areaSlug = cleanEn.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(20)
+        val slugBase = if (areaSlug.length >= 2) areaSlug else "custom_${cleanEn.hashCode().toUInt().toString(36)}"
+        val docId = "area_${citySlug}_$slugBase".take(40)
+        val docPath = "areas/$docId"
+        return try {
+            val allSnap = db.collection("areas").get().await()
+            val existingAll = allSnap.toObjects(
+                MardanArea::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+            val existingMatch = existingAll.firstOrNull {
+                it.id == docId || (
+                    it.city.equals(cleanCity, ignoreCase = true) && (
+                        it.resolvedNameEn().equals(cleanEn, ignoreCase = true) ||
+                            (it.nameUr.isNotBlank() && it.nameUr.equals(cleanUr, ignoreCase = true))
+                        )
+                    )
+            }
+            if (existingMatch != null) {
+                return Result.success(existingMatch)
+            }
+
+            val nextOrder = (existingAll.maxOfOrNull { it.sortOrder } ?: 20L)
+                .coerceIn(1L, 999L) + 1L
+            val area = MardanArea(
+                id = docId,
+                city = cleanCity,
+                nameEn = cleanEn,
+                nameUr = cleanUr,
+                areaName = cleanEn,
+                sortOrder = nextOrder.coerceIn(0L, 1000L),
+                active = true
+            )
+            db.collection("areas").document(docId).set(area.toCreateMap()).await()
+            Result.success(area)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createCustomCategory(
+        nameEn: String,
+        nameUr: String = "",
+        iconKey: String = "work"
+    ): Result<ServiceCategory> {
+        requireUserId()
+        val cleanEn = nameEn.trim().take(60)
+        if (cleanEn.length < 2) {
+            return Result.failure(IllegalArgumentException("Category name must be at least 2 characters."))
+        }
+        val cleanUr = nameUr.trim().ifBlank { cleanEn }.take(60)
+        val cleanIcon = iconKey.trim().ifBlank { "work" }.take(40)
+        val asciiSlug = cleanEn.lowercase()
+            .replace(Regex("[^a-z0-9]+"), "_")
+            .trim('_')
+            .take(34)
+        val slugBase = if (asciiSlug.length >= 2) {
+            asciiSlug
+        } else {
+            "custom_${cleanEn.hashCode().toUInt().toString(36)}"
+        }
+        val docId = if (slugBase.startsWith("cat_")) slugBase.take(40) else "cat_$slugBase".take(40)
+        val slug = docId.replace('_', '-').take(40)
+        val docPath = "categories/$docId"
+        return try {
+            val builtInMatch = BUILT_IN_CATEGORIES.firstOrNull {
+                it.id == asciiSlug ||
+                    it.nameEn.equals(cleanEn, ignoreCase = true) ||
+                    it.nameUr.equals(cleanUr, ignoreCase = true)
+            }
+            if (builtInMatch != null) {
+                return Result.success(builtInMatch)
+            }
+
+            val allSnap = db.collection("categories").get().await()
+            val existingAll = allSnap.toObjects(
+                ServiceCategory::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+            val existingMatch = existingAll.firstOrNull {
+                it.id == docId ||
+                    it.nameEn.equals(cleanEn, ignoreCase = true) ||
+                    it.nameUr.equals(cleanUr, ignoreCase = true)
+            }
+            if (existingMatch != null) {
+                return Result.success(existingMatch)
+            }
+
+            val nextOrder = (existingAll.maxOfOrNull { it.sortOrder } ?: 10L)
+                .coerceIn(10L, 999L) + 1L
+            val category = ServiceCategory(
+                id = docId,
+                slug = slug,
+                nameEn = cleanEn,
+                nameUr = cleanUr,
+                iconKey = cleanIcon,
+                sortOrder = nextOrder.coerceIn(0L, 1000L),
+                active = true
+            )
+            db.collection("categories").document(docId).set(category.toCreateMap()).await()
+            Result.success(category)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun seedMardanPilotDefaultsIfAdmin(): Result<Unit> {
         return try {
             if (!checkIsAdmin()) return Result.success(Unit)
-            val existingCategories = db.collection("categories").limit(1).get().await()
+            val plumberExists = db.collection("categories").document("plumber").get().await().exists()
             val existingAreas = db.collection("areas").limit(1).get().await()
-            if (!existingCategories.isEmpty && !existingAreas.isEmpty) return Result.success(Unit)
+            if (plumberExists && !existingAreas.isEmpty) return Result.success(Unit)
 
             val batch = db.batch()
-            if (existingCategories.isEmpty) {
-                val categories = listOf(
-                    ServiceCategory(id = "electrician", slug = "electrician", nameEn = "Electrician", nameUr = "الیکٹریشن", iconKey = "bolt", sortOrder = 1),
-                    ServiceCategory(id = "plumber", slug = "plumber", nameEn = "Plumber", nameUr = "پلمبر", iconKey = "plumbing", sortOrder = 2),
-                    ServiceCategory(id = "mechanic", slug = "mechanic", nameEn = "Mechanic", nameUr = "مکینک", iconKey = "build", sortOrder = 3),
-                    ServiceCategory(id = "ac_technician", slug = "ac-technician", nameEn = "AC Technician", nameUr = "اے سی ٹیکنیشن", iconKey = "ac_unit", sortOrder = 4),
-                    ServiceCategory(id = "carpenter", slug = "carpenter", nameEn = "Carpenter", nameUr = "بڑھئی", iconKey = "carpenter", sortOrder = 5),
-                    ServiceCategory(id = "cleaner", slug = "cleaner", nameEn = "Cleaner", nameUr = "صفائی والا", iconKey = "cleaning_services", sortOrder = 6),
-                    ServiceCategory(id = "home_tutor", slug = "home-tutor", nameEn = "Home Tutor", nameUr = "ہوم ٹیوٹر", iconKey = "school", sortOrder = 7),
-                    ServiceCategory(id = "painter", slug = "painter", nameEn = "Painter", nameUr = "پینٹر", iconKey = "format_paint", sortOrder = 8),
-                    ServiceCategory(id = "other", slug = "other", nameEn = "Other", nameUr = "دیگر", iconKey = "more_horiz", sortOrder = 9)
-                )
-                categories.forEach { cat ->
-                    batch.set(db.collection("categories").document(cat.id), cat.toCreateMap())
-                }
+            if (!plumberExists) {
+                val existingCategoryIds = db.collection("categories").get().await().documents.map { it.id }.toSet()
+                BUILT_IN_CATEGORIES
+                    .filter { it.id !in existingCategoryIds }
+                    .forEach { cat ->
+                        batch.set(db.collection("categories").document(cat.id), cat.toCreateMap())
+                    }
             }
             if (existingAreas.isEmpty) {
                 com.example.core.LocationHelper.PAKISTAN_AREA_COORDS.forEachIndexed { idx, c ->
@@ -256,27 +390,49 @@ class MarketplaceRepository(
         }
     }
 
+    private companion object {
+        val BUILT_IN_CATEGORIES = listOf(
+            ServiceCategory(id = "electrician", slug = "electrician", nameEn = "Electrician", nameUr = "الیکٹریشن", iconKey = "bolt", sortOrder = 1),
+            ServiceCategory(id = "plumber", slug = "plumber", nameEn = "Plumber", nameUr = "پلمبر", iconKey = "plumbing", sortOrder = 2),
+            ServiceCategory(id = "mechanic", slug = "mechanic", nameEn = "Mechanic", nameUr = "مکینک", iconKey = "build", sortOrder = 3),
+            ServiceCategory(id = "ac_technician", slug = "ac-technician", nameEn = "AC Technician", nameUr = "اے سی ٹیکنیشن", iconKey = "ac_unit", sortOrder = 4),
+            ServiceCategory(id = "carpenter", slug = "carpenter", nameEn = "Carpenter", nameUr = "بڑھئی", iconKey = "carpenter", sortOrder = 5),
+            ServiceCategory(id = "cleaner", slug = "cleaner", nameEn = "Cleaner", nameUr = "صفائی والا", iconKey = "cleaning_services", sortOrder = 6),
+            ServiceCategory(id = "home_tutor", slug = "home-tutor", nameEn = "Home Tutor", nameUr = "ہوم ٹیوٹر", iconKey = "school", sortOrder = 7),
+            ServiceCategory(id = "painter", slug = "painter", nameEn = "Painter", nameUr = "پینٹر", iconKey = "format_paint", sortOrder = 8),
+            ServiceCategory(id = "other", slug = "other", nameEn = "Other", nameUr = "دیگر", iconKey = "more_horiz", sortOrder = 9)
+        )
+    }
+
     // --- PROVIDERS & SERVICES ---
 
     fun observeActiveProviders(): Flow<List<ProviderProfile>> = flow {
-        val uid = requireUserId()
+        val uid = auth.currentUser?.uid.orEmpty()
         val path = "providers"
         emitAll(
             db.collection(path)
                 .whereEqualTo("status", AccountStatus.ACTIVE.value)
+                .whereEqualTo("verificationStatus", VerificationStatus.VERIFIED.value)
+                .limit(40)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(ProviderProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { p ->
+                            p.displayName.trim().length >= 2 &&
+                                p.categoryIds.isNotEmpty() &&
+                                p.coverageAreaIds.isNotEmpty() &&
+                                p.bio.isNotBlank()
+                        }
                 }
                 .catch { error ->
-                    logStreamError(error, OperationType.LIST, path, uid)
+                    if (uid.isNotBlank()) logStreamError(error, OperationType.LIST, path, uid)
                     throw error
                 }
         )
     }
 
     fun observeProviderProfile(providerId: String): Flow<ProviderProfile?> = flow {
-        val uid = requireUserId()
+        val uid = auth.currentUser?.uid.orEmpty()
         val docRef = db.collection("providers").document(providerId)
         emitAll(
             docRef.snapshots()
@@ -284,16 +440,16 @@ class MarketplaceRepository(
                     snapshot.toObject(ProviderProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }
                 .catch { error ->
-                    logStreamError(error, OperationType.GET, docRef.path, uid)
+                    if (uid.isNotBlank()) logStreamError(error, OperationType.GET, docRef.path, uid)
                     throw error
                 }
         )
     }
 
     fun observeProviderServices(providerId: String, includeInactive: Boolean): Flow<List<ProviderService>> = flow {
-        val uid = requireUserId()
+        val uid = auth.currentUser?.uid.orEmpty()
         val path = "providers/$providerId/services"
-        val query = if (includeInactive && uid == providerId) {
+        val query = if (includeInactive && uid.isNotBlank() && uid == providerId) {
             db.collection("providers").document(providerId).collection("services")
         } else {
             db.collection("providers").document(providerId).collection("services").whereEqualTo("active", true)
@@ -304,7 +460,7 @@ class MarketplaceRepository(
                     snapshot.toObjects(ProviderService::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }
                 .catch { error ->
-                    logStreamError(error, OperationType.LIST, path, uid)
+                    if (uid.isNotBlank()) logStreamError(error, OperationType.LIST, path, uid)
                     throw error
                 }
         )
@@ -329,18 +485,30 @@ class MarketplaceRepository(
                 }
                 put("updatedAt", FieldValue.serverTimestamp())
             }
+            val privateRef = db.collection("provider_private").document(uid)
+            val privateMap = buildMap<String, Any> {
+                put("providerId", uid)
+                put("phoneE164", profile.phoneE164.take(20))
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
             if (!existing.exists()) {
                 val created = profile.copy(
                     userId = uid,
-                    businessType = BusinessType.INDIVIDUAL.value
+                    businessType = BusinessType.INDIVIDUAL.value,
+                    businessPhonePublic = profile.businessPhonePublic?.takeIf { it.isNotBlank() }?.take(20)
+                        ?: profile.phoneE164.take(20)
                 )
                 batch.set(docRef, created.toCreateMap())
+                batch.set(privateRef, privateMap)
                 batch.update(db.collection("users").document(uid), userUpdates)
             } else {
+                val safeMin = (profile.minRatePkr ?: 0L).coerceIn(0L, 5_000_000L)
+                val safeMax = maxOf(safeMin, (profile.maxRatePkr ?: safeMin)).coerceIn(0L, 5_000_000L)
                 val updates = buildMap<String, Any> {
                     put("displayName", profile.displayName.take(60))
                     put("businessType", BusinessType.INDIVIDUAL.value)
                     put("phoneE164", profile.phoneE164.take(20))
+                    put("businessPhonePublic", (profile.businessPhonePublic?.takeIf { it.isNotBlank() } ?: profile.phoneE164).take(20))
                     put("bio", profile.bio.take(500))
                     put("experienceYears", profile.experienceYears.coerceIn(0L, 60L))
                     put("categoryIds", profile.categoryIds.take(10))
@@ -348,9 +516,12 @@ class MarketplaceRepository(
                     put("available", profile.available)
                     put("workingDays", profile.workingDays.take(7))
                     put("workingHoursLabel", profile.workingHoursLabel.take(60))
+                    put("minRatePkr", safeMin)
+                    put("maxRatePkr", safeMax)
                     put("updatedAt", FieldValue.serverTimestamp())
                 }
                 batch.update(docRef, updates)
+                batch.set(privateRef, privateMap, com.google.firebase.firestore.SetOptions.merge())
                 batch.update(db.collection("users").document(uid), userUpdates)
             }
             batch.commit().await()
@@ -457,14 +628,34 @@ class MarketplaceRepository(
         val docPath = "providers/$uid"
         return try {
             require(docType.isNotBlank() && docRefUri.isNotBlank()) { "Document type and selection required" }
-            db.collection("providers").document(uid).update(
+            val currentSnap = db.collection("providers").document(uid).get().await()
+            val currentStatus = VerificationStatus.fromRaw(currentSnap.getString("verificationStatus"))
+            if (currentStatus == VerificationStatus.PENDING || currentStatus == VerificationStatus.VERIFIED) {
+                return Result.failure(
+                    IllegalStateException("Your CNIC and verification documents are already submitted and waiting for approval.")
+                )
+            }
+            val batch = db.batch()
+            batch.update(
+                db.collection("providers").document(uid),
                 mapOf(
                     "verificationStatus" to VerificationStatus.PENDING.value,
                     "kycDocType" to docType.take(40),
                     "kycDocRef" to docRefUri.take(500),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            )
+            batch.set(
+                db.collection("provider_private").document(uid),
+                mapOf(
+                    "providerId" to uid,
+                    "kycDocType" to docType.take(40),
+                    "kycDocRef" to docRefUri.take(500),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ),
+                com.google.firebase.firestore.SetOptions.merge()
+            )
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -516,11 +707,28 @@ class MarketplaceRepository(
 
     suspend fun createBookingWithEvent(booking: Booking): Result<String> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
-        val bookingRef = db.collection("bookings").document()
+        val cleanKey = booking.idempotencyKey.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(80)
+        val bookingRef = if (cleanKey.isNotBlank()) {
+            db.collection("bookings").document(cleanKey)
+        } else {
+            db.collection("bookings").document()
+        }
         return try {
             require(booking.issueDescription.trim().length >= 3) { "Description must be at least 3 characters" }
             require(booking.providerId != uid) { "Cannot book your own provider profile" }
-            val readyBooking = booking.copy(customerId = uid)
+            val isEscrow = booking.paymentMethod == PaymentMethod.JAZZCASH_ESCROW.value
+            if (isEscrow) {
+                require(booking.estimatedPricePkr > 0L && booking.estimatedPricePkr <= 5_000_000L) {
+                    "Please enter a valid booking amount (PKR)."
+                }
+            }
+            val readyBooking = booking.copy(
+                id = bookingRef.id,
+                customerId = uid,
+                idempotencyKey = bookingRef.id,
+                escrowStatus = if (isEscrow) EscrowStatus.INITIATED.value else EscrowStatus.NONE.value,
+                buyerConfirmedCompletion = false
+            )
             val eventRef = bookingRef.collection("events").document()
             val event = BookingEvent(
                 bookingId = bookingRef.id,
@@ -529,14 +737,18 @@ class MarketplaceRepository(
                 oldStatus = "NONE",
                 newStatus = BookingStatus.REQUESTED.value,
                 actorId = uid,
-                note = "Booking requested"
+                note = if (isEscrow) {
+                    "Booking created for JazzCash Merchant Escrow (Rs. ${readyBooking.estimatedPricePkr}). Awaiting checkout payment."
+                } else {
+                    "Booking requested"
+                }
             )
             val notificationRef = db.collection("notifications").document()
             val notification = AppNotification(
                 userId = readyBooking.providerId,
                 actorId = uid,
                 type = "BOOKING_REQUESTED",
-                title = "New Booking Request",
+                title = if (isEscrow) "New Escrow Booking Request" else "New Booking Request",
                 body = "${readyBooking.serviceTitle} in ${readyBooking.areaLabel}",
                 relatedId = bookingRef.id
             )
@@ -559,7 +771,8 @@ class MarketplaceRepository(
         newStatus: BookingStatus,
         note: String,
         proposedAtText: String? = null,
-        confirmedPreferredAtText: String? = null
+        confirmedPreferredAtText: String? = null,
+        finalAmountPkr: Long? = null
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         if (uid != booking.customerId && uid != booking.providerId) {
@@ -571,6 +784,12 @@ class MarketplaceRepository(
                 put("status", newStatus.value)
                 if (proposedAtText != null) put("proposedAtText", proposedAtText.take(60))
                 if (confirmedPreferredAtText != null) put("preferredAtText", confirmedPreferredAtText.take(60))
+                if (finalAmountPkr != null && uid == booking.providerId) {
+                    put("finalAmountPkr", finalAmountPkr.coerceIn(0L, 5_000_000L))
+                }
+                if (newStatus == BookingStatus.COMPLETED && uid == booking.providerId) {
+                    put("completedAt", FieldValue.serverTimestamp())
+                }
                 put("updatedAt", FieldValue.serverTimestamp())
             }
             val eventRef = bookingRef.collection("events").document()
@@ -666,7 +885,7 @@ class MarketplaceRepository(
                 customerId = booking.customerId,
                 providerId = booking.providerId,
                 senderId = uid,
-                senderName = senderName.trim().ifBlank { "MADAD User" }.take(60),
+                senderName = senderName.trim().ifBlank { "Trust Service User" }.take(60),
                 text = cleanText.take(500),
                 messageType = messageType.value,
                 locationLabel = locationLabel?.take(80)
@@ -682,6 +901,155 @@ class MarketplaceRepository(
                 relatedId = booking.id
             )
             val batch = db.batch()
+            batch.set(msgRef, message.toCreateMap())
+            batch.set(notifyRef, notify.toCreateMap())
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, msgRef.path)
+            Result.failure(e)
+        }
+    }
+
+    // --- DIRECT IN-APP CHATS (PRE-BOOKING) ---
+
+    fun observeDirectChats(userId: String): Flow<List<DirectChatThread>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Refusing cross-user direct chats query." }
+        val customerFlow = db.collection("direct_chats")
+            .whereEqualTo("customerId", uid)
+            .limit(40)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(DirectChatThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+            .catch { error ->
+                logStreamError(error, OperationType.LIST, "direct_chats", uid)
+                emit(emptyList())
+            }
+        val providerFlow = db.collection("direct_chats")
+            .whereEqualTo("providerId", uid)
+            .limit(40)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(DirectChatThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+            .catch { error ->
+                logStreamError(error, OperationType.LIST, "direct_chats", uid)
+                emit(emptyList())
+            }
+        emitAll(
+            combine(customerFlow, providerFlow) { asCustomer, asProvider ->
+                (asCustomer + asProvider)
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.lastMessageAt?.seconds ?: it.updatedAt?.seconds ?: 0L }
+            }
+        )
+    }
+
+    fun observeDirectChatMessages(
+        chatId: String,
+        customerId: String,
+        providerId: String
+    ): Flow<List<BookingMessage>> = flow {
+        val uid = requireUserId()
+        val path = "direct_chats/$chatId/messages"
+        val filterField = if (uid == providerId) "providerId" else "customerId"
+        emitAll(
+            db.collection("direct_chats").document(chatId).collection("messages")
+                .whereEqualTo(filterField, uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(BookingMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .catch { error ->
+                    logStreamError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun sendDirectChatMessage(
+        chatId: String,
+        customerId: String,
+        providerId: String,
+        customerName: String,
+        providerName: String,
+        providerPhone: String?,
+        serviceTitle: String,
+        senderName: String,
+        text: String,
+        messageType: BookingMessageType = BookingMessageType.TEXT,
+        locationLabel: String? = null
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (uid != customerId && uid != providerId) {
+            return Result.failure(IllegalStateException("Not a participant in this chat"))
+        }
+        val cleanText = text.trim()
+        if (cleanText.isEmpty()) return Result.failure(IllegalArgumentException("Message cannot be empty"))
+        val chatRef = db.collection("direct_chats").document(chatId)
+        val msgRef = chatRef.collection("messages").document()
+        return try {
+            val safeCustomerName = customerName.trim().ifBlank { "Customer" }.take(60)
+            val safeProviderName = providerName.trim().ifBlank { "Provider" }.take(60)
+            val safeServiceTitle = serviceTitle.trim().ifBlank { "Direct Message" }.take(80)
+            val safeProviderPhone = providerPhone?.trim().orEmpty()
+                .takeIf { it.isEmpty() || it.matches(Regex("^\\+?[0-9]{7,15}$")) }.orEmpty()
+            val safeSenderName = senderName.trim().ifBlank { "Trust Service User" }.take(60)
+            val safeText = cleanText.take(500)
+
+            val existingDoc = chatRef.get().await()
+            val message = BookingMessage(
+                bookingId = chatId,
+                customerId = customerId,
+                providerId = providerId,
+                senderId = uid,
+                senderName = safeSenderName,
+                text = safeText,
+                messageType = messageType.value,
+                locationLabel = locationLabel?.take(80)
+            )
+            val recipientId = if (uid == providerId) customerId else providerId
+            val notifyRef = db.collection("notifications").document()
+            val notify = AppNotification(
+                userId = recipientId,
+                actorId = uid,
+                type = "DIRECT_CHAT_MESSAGE",
+                title = "Direct Msg from $safeSenderName".take(80),
+                body = safeText.take(200),
+                relatedId = chatId
+            )
+
+            val batch = db.batch()
+            if (existingDoc.exists()) {
+                val updates = mutableMapOf<String, Any>(
+                    "customerName" to safeCustomerName,
+                    "providerName" to safeProviderName,
+                    "providerPhone" to safeProviderPhone,
+                    "serviceTitle" to safeServiceTitle,
+                    "lastMessageText" to safeText,
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                batch.update(chatRef, updates)
+            } else {
+                require(uid == customerId) { "Only a customer can start a new direct chat with a provider." }
+                val thread = DirectChatThread(
+                    id = chatId,
+                    customerId = customerId,
+                    providerId = providerId,
+                    customerName = safeCustomerName,
+                    providerName = safeProviderName,
+                    providerPhone = safeProviderPhone,
+                    serviceTitle = safeServiceTitle,
+                    lastMessageText = safeText
+                )
+                batch.set(chatRef, thread.toCreateMap())
+            }
             batch.set(msgRef, message.toCreateMap())
             batch.set(notifyRef, notify.toCreateMap())
             batch.commit().await()
@@ -729,19 +1097,23 @@ class MarketplaceRepository(
         }
     }
 
-    fun observeVisibleReviews(): Flow<List<Review>> = flow {
-        val uid = requireUserId()
+    fun observeVisibleReviews(providerId: String? = null): Flow<List<Review>> = flow {
+        val uid = auth.currentUser?.uid.orEmpty()
         val path = "reviews"
+        val baseQuery = db.collection(path).whereEqualTo("moderationStatus", "VISIBLE")
+        val query = if (!providerId.isNullOrBlank()) {
+            baseQuery.whereEqualTo("providerId", providerId).limit(30)
+        } else {
+            baseQuery.limit(30)
+        }
         emitAll(
-            db.collection(path)
-                .whereEqualTo("moderationStatus", "VISIBLE")
-                .snapshots()
+            query.snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(Review::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
                 .catch { error ->
-                    logStreamError(error, OperationType.LIST, path, uid)
+                    if (uid.isNotBlank()) logStreamError(error, OperationType.LIST, path, uid)
                     throw error
                 }
         )
@@ -869,14 +1241,15 @@ class MarketplaceRepository(
 
     suspend fun saveFcmToken(token: String): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
-        if (token.isBlank()) return Result.success(Unit)
-        val tokenId = MadadFirebaseMessagingService.tokenHashId(token)
+        val cleanToken = token.trim()
+        if (cleanToken.length !in 20..4096) return Result.success(Unit)
+        val tokenId = MadadFirebaseMessagingService.tokenHashId(cleanToken)
         val docRef = db.collection("users").document(uid).collection("fcm_tokens").document(tokenId)
         val deviceName = "${Build.MANUFACTURER.orEmpty().replaceFirstChar { it.uppercase() }} ${Build.MODEL.orEmpty()}".trim().ifBlank { "Android Mobile" }
         return try {
             docRef.set(
                 mapOf(
-                    "token" to token.take(512),
+                    "token" to cleanToken,
                     "platform" to "android",
                     "deviceName" to deviceName.take(80),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -1223,52 +1596,144 @@ class MarketplaceRepository(
         newStatus: WithdrawalStatus,
         note: String
     ): Result<Unit> {
-        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
-        val wdRef = db.collection("withdrawals").document(withdrawal.id)
-        return try {
-            val batch = db.batch()
-            batch.update(
-                wdRef,
-                mapOf(
-                    "status" to newStatus.value,
-                    "updatedAt" to FieldValue.serverTimestamp()
+        return Result.failure(IllegalStateException("Withdrawals are disabled; payments are settled directly with the provider on visit."))
+    }
+
+    // --- PROVIDER WALLET, ESCROW LEDGER & WITHDRAWALS ---
+
+    fun observeProviderWallet(providerId: String): Flow<ProviderWallet?> = flow {
+        val uid = requireUserId()
+        check(uid == providerId) { "Refusing cross-provider wallet query." }
+        val path = "provider_wallets/$uid"
+        emitAll(
+            db.collection("provider_wallets").document(uid)
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(ProviderWallet::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else {
+                        null
+                    }
+                }
+                .catch { error ->
+                    logStreamError(error, OperationType.GET, path, uid)
+                    emit(null)
+                }
+        )
+    }
+
+    fun observePaymentRecordsForProvider(providerId: String): Flow<List<PaymentRecord>> = flow {
+        val uid = requireUserId()
+        check(uid == providerId) { "Refusing cross-provider payment ledger query." }
+        val path = "payment_records"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("providerId", uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(PaymentRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    logStreamError(error, OperationType.LIST, path, uid)
+                    emit(emptyList())
+                }
+        )
+    }
+
+    fun observePaymentRecordsForCustomer(customerId: String): Flow<List<PaymentRecord>> = flow {
+        val uid = requireUserId()
+        check(uid == customerId) { "Refusing cross-customer payment ledger query." }
+        val path = "payment_records"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("customerId", uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(PaymentRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    logStreamError(error, OperationType.LIST, path, uid)
+                    emit(emptyList())
+                }
+        )
+    }
+
+    private suspend fun postMerchantApi(endpoint: String, payload: JSONObject): Result<JSONObject> {
+        val base = EscrowConfig.PAYMENT_BACKEND_BASE_URL.trim().trimEnd('/')
+        if (!EscrowConfig.isBackendConfigured()) {
+            return Result.failure(
+                IllegalStateException(
+                    "JazzCash merchant backend is not connected yet. Add Merchant ID, Password, and Integrity Salt in Firebase Secret Manager and deploy functions."
                 )
             )
-            val auditRef = db.collection("audit_logs").document()
-            batch.set(
-                auditRef,
-                AuditLog(
-                    actorId = user.uid,
-                    actorEmail = user.email ?: "admin",
-                    action = "WITHDRAWAL_${newStatus.value}",
-                    entityType = "withdrawal",
-                    entityId = withdrawal.id,
-                    note = note.trim().ifBlank { "PKR ${withdrawal.netAmountPkr} via ${withdrawal.method}" }
-                ).toCreateMap()
-            )
-            val notifyRef = db.collection("notifications").document()
-            batch.set(
-                notifyRef,
-                AppNotification(
-                    userId = withdrawal.providerId,
-                    actorId = user.uid,
-                    type = "WITHDRAWAL_UPDATED",
-                    title = "Payout ${newStatus.value}",
-                    body = "PKR ${withdrawal.netAmountPkr} (${withdrawal.method.lowercase().replace('_', ' ')}) is now ${newStatus.value}. ${note.trim()}".trim().take(200),
-                    relatedId = withdrawal.id
-                ).toCreateMap()
-            )
-            batch.commit().await()
-            Result.success(Unit)
+        }
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
+        return try {
+            val idToken = user.getIdToken(false).await().token
+                ?: return Result.failure(IllegalStateException("Unable to verify user session."))
+            withContext(Dispatchers.IO) {
+                val url = URL("$base/$endpoint")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 15_000
+                    readTimeout = 20_000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    setRequestProperty("Authorization", "Bearer $idToken")
+                }
+                try {
+                    conn.outputStream.use { os ->
+                        os.write(payload.toString().toByteArray(Charsets.UTF_8))
+                    }
+                    val code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                    val json = runCatching { JSONObject(body) }.getOrNull()
+                    if (code in 200..299 && json != null) {
+                        Result.success(json)
+                    } else {
+                        val errMsg = json?.optString("error")?.takeIf { it.isNotBlank() }
+                            ?: "Payment server error (HTTP $code)."
+                        Result.failure(IllegalStateException(errMsg))
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, wdRef.path)
             Result.failure(e)
         }
     }
 
-    // --- PROVIDER WALLET & WITHDRAWALS ---
+    /**
+     * Requests a short-lived server-signed JazzCash Merchant checkout URL for an existing booking.
+     * No Merchant ID, Password, Integrity Salt, or personal phone number is ever sent to the client.
+     */
+    suspend fun initiateJazzCashCheckout(bookingId: String): Result<String> {
+        val body = JSONObject().put("bookingId", bookingId)
+        return postMerchantApi("initiateJazzCashPayment", body).mapCatching { json ->
+            val url = json.optString("checkoutUrl").trim()
+            require(url.startsWith("https://")) { "Invalid checkout URL returned by payment server." }
+            url
+        }
+    }
+
+    /**
+     * Server-enforced escrow release: buyer confirms work completion, and Cloud Function atomically
+     * moves funds from heldBalancePkr -> availableBalancePkr (minus 10% platform commission).
+     */
+    suspend fun releaseEscrowByBuyer(booking: Booking): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (uid != booking.customerId) {
+            return Result.failure(SecurityException("Only the buyer can confirm completion and release payment."))
+        }
+        val body = JSONObject().put("bookingId", booking.id)
+        return postMerchantApi("releaseEscrowPayment", body).map { Unit }
+    }
 
     fun observeProviderWithdrawals(providerId: String): Flow<List<WithdrawalRequest>> = flow {
         val uid = requireUserId()
@@ -1289,40 +1754,28 @@ class MarketplaceRepository(
         )
     }
 
+    /**
+     * Server-enforced withdrawal request: Cloud Function checks provider_wallets/{uid}.availableBalancePkr
+     * inside an atomic Firestore transaction. Clients have zero write access to wallet balances.
+     */
     suspend fun requestWithdrawal(withdrawal: WithdrawalRequest): Result<String> {
-        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
-        val docRef = db.collection("withdrawals").document()
-        return try {
-            require(withdrawal.amountPkr >= 500L) { "Minimum withdrawal is PKR 500" }
-            require(withdrawal.accountLabel.trim().length >= 4) { "Enter a valid payout account or mobile number" }
-            val fee = withdrawal.feePkr.coerceIn(0L, withdrawal.amountPkr - 1L)
-            val ready = withdrawal.copy(
-                id = docRef.id,
-                providerId = uid,
-                feePkr = fee,
-                netAmountPkr = withdrawal.amountPkr - fee,
-                accountLabel = withdrawal.accountLabel.trim().take(80),
-                status = WithdrawalStatus.PENDING.value
-            )
-            val notifyRef = db.collection("notifications").document()
-            val notify = AppNotification(
-                userId = uid,
-                actorId = uid,
-                type = "WITHDRAWAL_REQUESTED",
-                title = "Withdrawal Requested",
-                body = "PKR ${ready.amountPkr} via ${ready.method.lowercase().replace('_', ' ')}",
-                relatedId = docRef.id
-            )
-            val batch = db.batch()
-            batch.set(docRef, ready.toCreateMap())
-            batch.set(notifyRef, notify.toCreateMap())
-            batch.commit().await()
-            Result.success(docRef.id)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docRef.path)
-            Result.failure(e)
+        auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val safeAmt = withdrawal.amountPkr
+        if (safeAmt < EscrowConfig.MIN_WITHDRAWAL_PKR) {
+            return Result.failure(IllegalArgumentException("Minimum withdrawal amount is PKR ${EscrowConfig.MIN_WITHDRAWAL_PKR}."))
+        }
+        val cleanMethod = if (withdrawal.method == WithdrawalMethod.EASYPAISA.value) {
+            WithdrawalMethod.EASYPAISA.value
+        } else {
+            WithdrawalMethod.JAZZCASH.value
+        }
+        val body = JSONObject()
+            .put("amountPkr", safeAmt)
+            .put("method", cleanMethod)
+            .put("accountLabel", withdrawal.accountLabel.trim().take(80))
+            .put("providerName", withdrawal.providerName.orEmpty().trim().ifBlank { "Provider" }.take(60))
+        return postMerchantApi("requestProviderWithdrawal", body).mapCatching { json ->
+            json.optString("withdrawalId").ifBlank { "requested" }
         }
     }
 
@@ -1386,7 +1839,7 @@ class MarketplaceRepository(
                     userId = uid,
                     deviceName = deviceName.ifBlank { "Android Mobile" }.take(80),
                     deviceType = DeviceType.MOBILE.value,
-                    userAgent = userAgent.ifBlank { "MADAD Android" }.take(240),
+                    userAgent = userAgent.ifBlank { "Trust Service Android" }.take(240),
                     location = location.ifBlank { "Pakistan" }.take(100),
                     ipAddress = "Primary Device",
                     tokenFamilyId = "fam_${MobileSessionSecurity.generateSecureToken(16)}",
@@ -1500,23 +1953,30 @@ class MarketplaceRepository(
             ?: return Result.failure(IllegalStateException("Not signed in"))
         val uid = currentUser.uid
         return try {
-            // Delete user-owned Firestore records before invalidating FirebaseAuth session
+            // Check recent login freshness before deleting Firestore data (avoid partial deletion)
+            val lastSignIn = currentUser.metadata?.lastSignInTimestamp ?: 0L
+            val ageMs = System.currentTimeMillis() - lastSignIn
+            if (lastSignIn > 0L && ageMs > 5L * 60L * 1000L) {
+                return Result.failure(IllegalStateException("RECENT_LOGIN_REQUIRED"))
+            }
+
+            // Delete user-owned Firestore records (security_audit_logs are retained read-only per policy)
             val devicesSnap = db.collection("linked_devices").whereEqualTo("userId", uid).get().await()
-            val auditSnap = db.collection("security_audit_logs").whereEqualTo("userId", uid).get().await()
             val notifsSnap = db.collection("notifications").whereEqualTo("userId", uid).get().await()
             val mediaSnap = db.collection("media_assets").whereEqualTo("ownerId", uid).get().await()
             val fcmSnap = db.collection("users").document(uid).collection("fcm_tokens").get().await()
             val servicesSnap = db.collection("providers").document(uid).collection("services").get().await()
+            val providerPrivateSnap = db.collection("provider_private").document(uid).get().await()
             val providerSnap = db.collection("providers").document(uid).get().await()
             val userSnap = db.collection("users").document(uid).get().await()
 
             val refsToDelete = buildList {
                 devicesSnap.documents.forEach { add(it.reference) }
-                auditSnap.documents.forEach { add(it.reference) }
                 notifsSnap.documents.forEach { add(it.reference) }
                 mediaSnap.documents.forEach { add(it.reference) }
                 fcmSnap.documents.forEach { add(it.reference) }
                 servicesSnap.documents.forEach { add(it.reference) }
+                if (providerPrivateSnap.exists()) add(providerPrivateSnap.reference)
                 if (providerSnap.exists()) add(providerSnap.reference)
                 if (userSnap.exists()) add(userSnap.reference)
             }

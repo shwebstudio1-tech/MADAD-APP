@@ -208,6 +208,9 @@ object ProviderCredentialStore {
 
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val existing = getMetadataByUidInternal(prefs, firebaseUid)
+        if (existing != null && existing.maskedCnic.isNotBlank() && existing.dobIso.isNotBlank() && existing.kycSubmitted) {
+            return@withContext false
+        }
         val cnicSalt = getOrCreateIndexSalt(prefs)
         val cnicHash = sha256Hex("$cnicSalt:$cnicDigits")
         val existingJson = prefs.getString("$KEY_BY_CNIC_PREFIX$cnicHash", null)
@@ -217,22 +220,21 @@ object ProviderCredentialStore {
                     ?.let { runCatching { JSONObject(it) }.getOrNull() }
             }
 
+        val lockedMasked = existing?.maskedCnic?.takeIf { it.isNotBlank() } ?: maskCnic(cnicDigits)
+        val lockedDob = existing?.dobIso?.takeIf { it.isNotBlank() } ?: dobIso.trim()
         val json = (existingJson ?: JSONObject()).apply {
-            put("cnicHash", cnicHash)
-            put("maskedCnic", maskCnic(cnicDigits))
-            put("dobIso", dobIso.trim())
+            put("cnicHash", existing?.cnicHash?.takeIf { it.isNotBlank() } ?: cnicHash)
+            put("maskedCnic", lockedMasked)
+            put("dobIso", lockedDob)
             put("firebaseUid", firebaseUid.trim())
             put("kycSubmitted", true)
             put("updatedAtMs", System.currentTimeMillis())
         }
 
-        val editor = prefs.edit()
-        if (existing != null && existing.cnicHash != cnicHash) {
-            editor.remove("$KEY_BY_CNIC_PREFIX${existing.cnicHash}")
-        }
-        editor
-            .putString("$KEY_BY_CNIC_PREFIX$cnicHash", json.toString())
-            .putString("$KEY_UID_MAP_PREFIX${firebaseUid.trim()}", cnicHash)
+        val finalHash = existing?.cnicHash?.takeIf { it.isNotBlank() } ?: cnicHash
+        prefs.edit()
+            .putString("$KEY_BY_CNIC_PREFIX$finalHash", json.toString())
+            .putString("$KEY_UID_MAP_PREFIX${firebaseUid.trim()}", finalHash)
             .apply()
         true
     }

@@ -41,13 +41,21 @@ import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Carpenter
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.DesignServices
 import androidx.compose.material.icons.rounded.ElectricBolt
+import androidx.compose.material.icons.rounded.Engineering
 import androidx.compose.material.icons.rounded.FormatPaint
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Handyman
+import androidx.compose.material.icons.rounded.HomeRepairService
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.Plumbing
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.WorkOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -127,8 +135,16 @@ fun categoryVisualFor(iconKey: String): CategoryVisual = when (iconKey.lowercase
     "cleaning_services" -> CategoryVisual(Icons.Rounded.CleaningServices, CatPlumberBlue)
     "build" -> CategoryVisual(Icons.Rounded.Build, CatMasonOrange)
     "school" -> CategoryVisual(Icons.Rounded.School, CatTutorPurple)
-    "more_horiz" -> CategoryVisual(Icons.Rounded.WorkOutline, BrandPrimary)
-    else -> CategoryVisual(Icons.Rounded.Build, BrandPrimary)
+    "engineering" -> CategoryVisual(Icons.Rounded.Engineering, CatMasonOrange)
+    "solar_power" -> CategoryVisual(Icons.Rounded.WbSunny, CatElectricianAmber)
+    "camera" -> CategoryVisual(Icons.Rounded.Videocam, CatTutorPurple)
+    "computer" -> CategoryVisual(Icons.Rounded.Computer, CatPlumberBlue)
+    "local_shipping" -> CategoryVisual(Icons.Rounded.LocalShipping, CatCarpenterBrown)
+    "design_services" -> CategoryVisual(Icons.Rounded.DesignServices, CatPainterTeal)
+    "handyman" -> CategoryVisual(Icons.Rounded.Handyman, CatMasonOrange)
+    "home_repair" -> CategoryVisual(Icons.Rounded.HomeRepairService, BrandPrimary)
+    "work", "more_horiz" -> CategoryVisual(Icons.Rounded.WorkOutline, BrandPrimary)
+    else -> CategoryVisual(Icons.Rounded.WorkOutline, BrandPrimary)
 }
 
 @Composable
@@ -151,24 +167,37 @@ fun HomeScreen(
     onOpenHelpSupport: () -> Unit = {},
     hasProviderProfile: Boolean = false,
     onOpenProviderMode: () -> Unit = {},
+    isGuest: Boolean = false,
+    onRequireSignIn: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val selectedArea = areas.firstOrNull { it.id == selectedAreaId }
     val areaLabel = when {
         selectedArea == null -> MadadStrings.defaultCityMardan.get(lang)
-        lang == AppLanguage.UR -> "${selectedArea.nameUr}, ${com.example.core.LocationHelper.cityDisplayName(selectedArea.city, lang)}"
-        else -> "${selectedArea.nameEn}, ${com.example.core.LocationHelper.cityDisplayName(selectedArea.city, lang)}"
+        else -> "${selectedArea.localizedName(lang)}, ${com.example.core.LocationHelper.cityDisplayName(selectedArea.city, lang)}"
     }
 
-    val filteredCategories = if (filters.searchQuery.isBlank()) {
+    val trimmedQuery = filters.searchQuery.trim().lowercase()
+    val filteredCategories = if (trimmedQuery.isEmpty()) {
         categories
     } else {
-        val q = filters.searchQuery.trim().lowercase()
         categories.filter {
-            it.nameEn.lowercase().contains(q) || it.nameUr.lowercase().contains(q)
+            it.nameEn.lowercase().contains(trimmedQuery) ||
+                it.nameUr.lowercase().contains(trimmedQuery) ||
+                it.namePs?.lowercase()?.contains(trimmedQuery) == true
         }
     }
-    val isUnfiltered = filters.searchQuery.isBlank()
+    val filteredProviders = if (trimmedQuery.isEmpty()) {
+        providers
+    } else {
+        val matchingCatIds = filteredCategories.map { it.id }.toSet()
+        providers.filter { p ->
+            p.displayName.lowercase().contains(trimmedQuery) ||
+                p.bio.lowercase().contains(trimmedQuery) ||
+                p.categoryIds.any { it in matchingCatIds }
+        }
+    }
+    val isUnfiltered = trimmedQuery.isEmpty()
     val useFourByTwo = isUnfiltered && filteredCategories.size >= 7
     val displayCategories = if (useFourByTwo) {
         filteredCategories.take(7)
@@ -376,27 +405,6 @@ fun HomeScreen(
                     ),
                     color = MaterialTheme.colorScheme.onBackground
                 )
-
-                TextButton(
-                    onClick = onExploreCategories,
-                    modifier = Modifier.testTag("home_view_all_categories")
-                ) {
-                    Text(
-                        text = MadadStrings.viewAll.get(lang),
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp
-                        ),
-                        color = BrandPrimary
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                        contentDescription = null,
-                        tint = BrandPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -465,9 +473,41 @@ fun HomeScreen(
                 }
             }
 
+            if (displayCategories.isEmpty() && filteredProviders.isEmpty() && !isUnfiltered) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = MadadStrings.noMatchingCategoriesLabel.get(lang),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        TextButton(
+                            onClick = { onSearchQueryChange("") },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text(
+                                text = MadadStrings.clearSearchDesc.get(lang),
+                                color = BrandPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Prominent Provider Mode / Earn with MADAD card
+            // Prominent Provider Mode / Earn with Trust Service card
             ProviderModeBannerCard(
                 lang = lang,
                 hasProviderProfile = hasProviderProfile,
@@ -476,7 +516,7 @@ fun HomeScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 24/7 Support Quick Banner Card (Sheet B2)
+            // Support Quick Banner Card
             SupportQuickBannerCard(
                 lang = lang,
                 onClick = onOpenHelpSupport
@@ -484,14 +524,14 @@ fun HomeScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Special Offer Banner Card
+            // Special Info Banner Card
             SpecialOfferBannerCard(
                 lang = lang,
                 darkMode = darkMode,
                 onClick = onExploreCategories
             )
 
-            val topProviders = providers.sortedByDescending { it.ratingAvg }.take(6)
+            val topProviders = filteredProviders.sortedByDescending { it.ratingAvg }.take(6)
             if (topProviders.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(20.dp))
                 Row(
@@ -698,7 +738,7 @@ private fun HomePromoHeroSlide(
         shadowElevation = 3.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (lang == AppLanguage.UR) 212.dp else 198.dp)
+            .height(if (lang.isRtl) 224.dp else 206.dp)
             .testTag("home_special_offer_slide")
     ) {
         Row(
@@ -842,7 +882,7 @@ private fun HomeSupportHeroSlide(
         shadowElevation = 3.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (lang == AppLanguage.UR) 212.dp else 198.dp)
+            .height(if (lang.isRtl) 224.dp else 206.dp)
             .testTag("home_support_hero_slide")
     ) {
         Row(
@@ -1001,7 +1041,7 @@ private fun HomeHeroBannerCard(
         shadowElevation = 3.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (lang == AppLanguage.UR) 212.dp else 198.dp)
+            .height(if (lang.isRtl) 224.dp else 206.dp)
     ) {
         Row(
             modifier = Modifier

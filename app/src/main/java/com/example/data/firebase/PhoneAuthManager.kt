@@ -80,7 +80,11 @@ object PhoneAuthManager {
             val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
                 override fun onVerificationCompleted(credential: PhoneAuthCredential) {
                     val activeUser = Firebase.auth.currentUser
-                    val task = if (linkToCurrentUser && activeUser != null) {
+                    val task = if (linkToCurrentUser) {
+                        if (activeUser == null) {
+                            onError("Your session expired. Please sign in again and retry.")
+                            return
+                        }
                         activeUser.linkWithCredential(credential)
                     } else {
                         Firebase.auth.signInWithCredential(credential)
@@ -156,7 +160,10 @@ object PhoneAuthManager {
         return try {
             val credential = PhoneAuthProvider.getCredential(verificationId, cleanOtp)
             val activeUser = Firebase.auth.currentUser
-            if (linkToCurrentUser && activeUser != null) {
+            if (linkToCurrentUser) {
+                if (activeUser == null) {
+                    return Result.failure(IllegalStateException("Your session expired. Please sign in again and retry."))
+                }
                 activeUser.linkWithCredential(credential).await()
             } else {
                 Firebase.auth.signInWithCredential(credential).await()
@@ -182,7 +189,7 @@ object PhoneAuthManager {
             return "Network error. Check your internet connection and try again."
         }
         if (e is FirebaseTooManyRequestsException) {
-            return "SMS quota/limit reached on Firebase for this number or project. Wait a while or use Google Sign-In."
+            return "Too many SMS requests right now. Please wait a while or use Google / Email sign-in."
         }
         val authEx = e as? FirebaseAuthException
         val code = authEx?.errorCode.orEmpty()
@@ -200,31 +207,32 @@ object PhoneAuthManager {
         }
 
         return when {
-            code == "ERROR_BILLING_NOT_ENABLED" || raw.contains("billing") ->
-                "SMS OTP is blocked because Firebase Blaze billing is not enabled on this project. Enable billing in Firebase Console or use Google Sign-In."
-            code == "ERROR_OPERATION_NOT_ALLOWED" || raw.contains("sms unable to be sent") || raw.contains("region") ->
-                "Phone SMS OTP is disabled or +92 Pakistan is blocked in Firebase Console SMS region settings."
+            code == "ERROR_BILLING_NOT_ENABLED" ||
+                code == "ERROR_OPERATION_NOT_ALLOWED" ||
+                raw.contains("billing") ||
+                raw.contains("sms unable to be sent") ||
+                raw.contains("region") ->
+                "SMS verification is temporarily unavailable. Please sign in with Google or Email."
             code == "ERROR_MISSING_CLIENT_IDENTIFIER" ||
                 code == "ERROR_APP_NOT_AUTHORIZED" ||
                 code == "ERROR_INVALID_APP_CREDENTIAL" ||
+                code == "ERROR_CAPTCHA_CHECK_FAILED" ||
                 raw.contains("play integrity") ||
                 raw.contains("recaptcha") ||
                 raw.contains("sha") ||
                 raw.contains("17093") ||
                 raw.contains("17499") ->
-                "Firebase rejected this APK for SMS OTP (missing SHA-1/SHA-256 fingerprint or Play Integrity check). Add both SHA-1 & SHA-256 in Firebase Console."
+                "Verification check could not be completed. Please try again or use Continue with Google."
             code == "ERROR_QUOTA_EXCEEDED" || raw.contains("quota") ->
-                "Daily SMS OTP quota exceeded in Firebase. Try again later or sign in with Google."
+                "Daily SMS limit reached. Please try again later or continue with Google or Email."
             code == "ERROR_MISSING_PHONE_NUMBER" || code == "ERROR_INVALID_PHONE_NUMBER" ->
                 "Invalid Pakistani mobile number. Use 03001234567 or +923001234567."
-            code == "ERROR_CAPTCHA_CHECK_FAILED" ->
-                "reCAPTCHA / Play Integrity check failed for SMS OTP. Add SHA-1 & SHA-256 in Firebase Console."
             code == "ERROR_SESSION_EXPIRED" || raw.contains("expired") ->
                 "OTP expired. Tap Resend OTP to receive a new code."
             code == "ERROR_TOO_MANY_REQUESTS" || raw.contains("blocked all requests") ->
-                "Too many SMS attempts from this device. Wait a while or use Google Sign-In."
+                "Too many attempts from this device. Please wait a while or use Google Sign-In."
             else ->
-                "Could not send SMS OTP. Check Firebase Phone Auth (Blaze plan, SHA-1/SHA-256, +92 region) or sign in with Google."
+                "Could not send SMS code right now. Please try again or continue with Google or Email."
         }
     }
 }

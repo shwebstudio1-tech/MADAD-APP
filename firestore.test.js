@@ -228,9 +228,34 @@ test("Admin security: verified admin email succeeds; unverified email spoof fail
   await assertFails(spoofAdminDb.collection("categories").doc("electrician").set(catPayload));
   await assertSucceeds(realAdminDb.collection("categories").doc("electrician").set(catPayload));
 
-  // Regular user cannot create categories
-  const customerDb = verifiedContext(CUSTOMER_UID).firestore();
-  await assertFails(customerDb.collection("categories").doc("plumber").set({ ...catPayload, slug: "plumber" }));
+  // Verified user/provider can create a new active category, but cannot overwrite, deactivate, or delete existing categories
+  const providerDb = verifiedContext(PROVIDER_UID).firestore();
+  await assertSucceeds(
+    providerDb.collection("categories").doc("cat_solar_tech").set({
+      slug: "cat-solar-tech",
+      nameEn: "Solar Technician",
+      nameUr: "سولر ٹیکنیشن",
+      iconKey: "solar_power",
+      sortOrder: 12,
+      active: true,
+      createdAt: pastDate(),
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(
+    providerDb.collection("categories").doc("cat_inactive").set({
+      ...catPayload,
+      slug: "cat-inactive",
+      active: false,
+    })
+  );
+  await assertFails(
+    providerDb.collection("categories").doc("electrician").update({
+      nameEn: "Hijacked",
+      updatedAt: pastDate(),
+    })
+  );
+  await assertFails(providerDb.collection("categories").doc("electrician").delete());
 });
 
 test("Provider & services: self-verification blocked; admin approval & active query succeed", async () => {

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MADAD Admin Panel</title>
+  <title>Trust Service Admin Panel</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -13,16 +13,15 @@
   <section id="config-view" class="auth-shell hidden">
     <div class="auth-card">
       <div class="brand-lockup">
-        <div class="brand-mark" aria-hidden="true">M</div>
+        <div class="brand-mark" aria-hidden="true">T</div>
         <div>
-          <h1>MADAD Admin</h1>
+          <h1>Trust Service Admin</h1>
           <p class="muted">Connect your Firebase Web App</p>
         </div>
       </div>
 
       <p class="hint">
-        Paste your Firebase Web App config once (Firebase Console &rarr; Project Settings &rarr; Your Apps &rarr; Web).
-        It is stored only in this browser's local storage.
+        Paste your Web App config values once. Stored only in this browser's local storage.
       </p>
 
       <form id="config-form" class="form-stack">
@@ -55,17 +54,16 @@
   <section id="login-view" class="auth-shell hidden">
     <div class="auth-card">
       <div class="brand-lockup">
-        <div class="brand-mark" aria-hidden="true">M</div>
+        <div class="brand-mark" aria-hidden="true">T</div>
         <div>
-          <h1>MADAD Admin</h1>
-          <p class="muted">Mardan Local Services Console</p>
+          <h1>Trust Service Admin</h1>
+          <p class="muted">Pakistan Local Services Console</p>
         </div>
       </div>
 
       <div class="security-note">
-        Restricted strictly to the verified administrator account
-        <strong>shwebstudio1@gmail.com</strong>.
-        All access is enforced server-side by Firestore Security Rules.
+        Restricted strictly to authorized administrator accounts verified via the
+        <code>admins</code> collection and server-side Security Rules.
       </div>
 
       <div id="login-error" class="alert alert-error hidden"></div>
@@ -96,8 +94,8 @@
         </div>
       </div>
       <p class="hint">
-        This account is not authorized to open the MADAD Admin Panel.
-        Please sign in with the verified admin account (<strong>shwebstudio1@gmail.com</strong>).
+        This account is not authorized to open the Trust Service Admin Panel.
+        Please sign in with an active administrator account.
       </p>
       <button id="btn-unauth-signout" type="button" class="btn btn-primary btn-block">
         Sign Out &amp; Switch Account
@@ -109,9 +107,9 @@
   <div id="dashboard-view" class="app-shell hidden">
     <aside class="sidebar">
       <div class="sidebar-brand">
-        <div class="brand-mark" aria-hidden="true">M</div>
+        <div class="brand-mark" aria-hidden="true">T</div>
         <div>
-          <div class="sidebar-title">MADAD</div>
+          <div class="sidebar-title">Trust Service</div>
           <div class="sidebar-sub">Admin Console</div>
         </div>
       </div>
@@ -125,13 +123,23 @@
           <span>Support Tickets</span>
           <span id="badge-complaints" class="badge hidden">0</span>
         </button>
+        <button type="button" class="nav-item" data-tab="payments">
+          <span>Payments / Escrow</span>
+          <span id="badge-payments" class="badge hidden">0</span>
+        </button>
         <button type="button" class="nav-item" data-tab="withdrawals">
-          <span>Payouts</span>
+          <span>Withdrawals</span>
           <span id="badge-withdrawals" class="badge hidden">0</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="chats">
+          <span>Chats</span>
         </button>
         <button type="button" class="nav-item" data-tab="audit">
           <span>Audit Logs</span>
         </button>
+        <a href="./privacy-policy.html" target="_blank" rel="noopener noreferrer" class="nav-item" style="text-decoration:none;">
+          <span>Privacy Policy &#8599;</span>
+        </a>
       </nav>
 
       <div class="sidebar-footer">
@@ -174,8 +182,16 @@
           <div id="stat-complaints" class="stat-value">0</div>
         </article>
         <article class="stat-card">
+          <div class="stat-label">Held Escrow</div>
+          <div id="stat-held-escrow" class="stat-value">Rs. 0</div>
+        </article>
+        <article class="stat-card">
           <div class="stat-label">Pending Payouts</div>
-          <div id="stat-withdrawals" class="stat-value">0</div>
+          <div id="stat-payouts" class="stat-value">0</div>
+        </article>
+        <article class="stat-card">
+          <div class="stat-label">Active Providers</div>
+          <div id="stat-active-providers" class="stat-value">0</div>
         </article>
         <article class="stat-card">
           <div class="stat-label">Audit Events</div>

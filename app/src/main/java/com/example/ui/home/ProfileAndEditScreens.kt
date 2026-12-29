@@ -75,8 +75,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -179,13 +177,16 @@ fun ProfileTabScreen(
     onOpenWallet: () -> Unit = {},
     onSignOut: () -> Unit,
     onDeleteAccount: () -> Unit = {},
+    isGuest: Boolean = false,
+    onRequireSignIn: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val profileContext = LocalContext.current
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
     val profile = (profileState as? UiState.Success)?.data
     val displayName = profile?.displayName?.takeIf { it.isNotBlank() }
-        ?: userEmail.takeIf { it.contains("@") }?.substringBefore("@")?.ifBlank { "MADAD User" }
-        ?: userEmail.ifBlank { "MADAD User" }
+        ?: userEmail.takeIf { it.contains("@") }?.substringBefore("@")?.ifBlank { "Trust Service User" }
+        ?: userEmail.ifBlank { "Trust Service User" }
     val areaObj = areas.firstOrNull { it.id == selectedAreaId }
     val areaName = areaObj?.let {
         val label = if (lang == AppLanguage.UR) it.nameUr else it.nameEn
@@ -240,7 +241,7 @@ fun ProfileTabScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "M",
+                                text = "T",
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 18.sp
@@ -447,10 +448,10 @@ fun ProfileTabScreen(
                             modifier = Modifier.weight(1f)
                         )
                         ProfileMetricTile(
-                            icon = Icons.Outlined.AccountBalanceWallet,
+                            icon = Icons.Outlined.CheckCircle,
                             iconTint = BrandPrimary,
-                            value = MadadStrings.formatPkr(completedEarnings, lang),
-                            label = MadadStrings.walletLabel.get(lang),
+                            value = completedCount.toString(),
+                            label = MadadStrings.completedShortLabel.get(lang),
                             onClick = if (isProviderActive) onOpenWallet else null,
                             modifier = Modifier.weight(1f)
                         )
@@ -811,6 +812,17 @@ fun ProfileTabScreen(
                             color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                         )
                         ProfileMenuRow(
+                            icon = Icons.Outlined.Language,
+                            iconTint = BrandPrimary,
+                            title = if (lang == AppLanguage.UR) "آن لائن پرائیویسی پالیسی کھولیں" else "Online Privacy Policy",
+                            onClick = { MadadStrings.openExternalUrl(profileContext, MadadStrings.PRIVACY_POLICY_URL) },
+                            testTag = "profile_online_privacy_row"
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                        )
+                        ProfileMenuRow(
                             icon = Icons.Outlined.Info,
                             iconTint = BrandPrimary,
                             title = MadadStrings.aboutAppTitle.get(lang),
@@ -821,41 +833,60 @@ fun ProfileTabScreen(
                 }
             }
 
-            // Logout Button
+            // Sign In (for Guests) or Logout & Delete Account (for Signed-in users)
             item {
-                OutlinedButton(
-                    onClick = onSignOut,
-                    shape = RoundedCornerShape(28.dp),
-                    border = BorderStroke(1.dp, BrandError.copy(alpha = 0.35f)),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = BrandError.copy(alpha = 0.08f),
-                        contentColor = BrandError
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .testTag("sign_out_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Logout,
-                        contentDescription = null,
-                        tint = BrandError
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = MadadStrings.signOutButton.get(lang),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = BrandError
-                    )
+                if (isGuest) {
+                    Button(
+                        onClick = onRequireSignIn,
+                        shape = RoundedCornerShape(28.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("profile_guest_sign_in_button")
+                    ) {
+                        Text(
+                            text = if (lang == AppLanguage.UR) "سائن ان / اکاؤنٹ بنائیں" else "Sign In / Create Account",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White
+                        )
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onSignOut,
+                        shape = RoundedCornerShape(28.dp),
+                        border = BorderStroke(1.dp, BrandError.copy(alpha = 0.35f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = BrandError.copy(alpha = 0.08f),
+                            contentColor = BrandError
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("sign_out_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Logout,
+                            contentDescription = null,
+                            tint = BrandError
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = MadadStrings.signOutButton.get(lang),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = BrandError
+                        )
+                    }
                 }
             }
 
-            item {
+            if (!isGuest) {
+                item {
                     OutlinedButton(
                         onClick = { showDeleteAccountDialog = true },
                         enabled = !deleteAccountBusy,
                         shape = RoundedCornerShape(28.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                        border = BorderStroke(1.dp, BrandError.copy(alpha = 0.45f)),
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = BrandError
                         ),
@@ -885,6 +916,7 @@ fun ProfileTabScreen(
                             )
                         }
                     }
+                }
             }
 
             item { Spacer(modifier = Modifier.height(12.dp)) }
@@ -1111,7 +1143,7 @@ fun EditProfileScreen(
         mutableStateOf(if (clean in placeholderNumbers) "" else candidate)
     }
     var draftAreaId by rememberSaveable(selectedAreaId) {
-        mutableStateOf(selectedAreaId.ifBlank { areas.firstOrNull()?.id ?: "sheikh_maltoon" })
+        mutableStateOf(selectedAreaId)
     }
     var bioInput by rememberSaveable(myProvider?.bio) {
         mutableStateOf(myProvider?.bio.orEmpty().take(150))
@@ -1254,7 +1286,7 @@ fun EditProfileScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     ProfileAvatarBadge(
-                        displayName = fullName.ifBlank { "M" },
+                        displayName = fullName.ifBlank { "T" },
                         localPhotoUri = localPhotoUri,
                         mediaId = userProfile?.avatarMediaId,
                         avatarBase64 = avatarBase64,
@@ -1452,38 +1484,20 @@ fun EditProfileScreen(
                             )
                         }
                     }
-                    DropdownMenu(
-                        expanded = areaDropdownExpanded,
-                        onDismissRequest = { areaDropdownExpanded = false }
-                    ) {
-                        areas.forEach { area ->
-                            val areaTitle = if (lang == AppLanguage.UR) area.nameUr else area.nameEn
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "$areaTitle, ${com.example.core.LocationHelper.cityDisplayName(area.city, lang)}",
-                                            fontWeight = if (area.id == draftAreaId) FontWeight.Bold else FontWeight.Normal
-                                        )
-                                        if (area.id == draftAreaId) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.CheckCircle,
-                                                contentDescription = null,
-                                                tint = BrandPrimary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                },
-                                onClick = {
-                                    draftAreaId = area.id
-                                    areaDropdownExpanded = false
+                    if (areaDropdownExpanded) {
+                        AreaPickerBottomSheet(
+                            lang = lang,
+                            areas = areas,
+                            selectedAreaId = draftAreaId,
+                            includeAllOption = false,
+                            onSelectArea = { pickedId ->
+                                if (pickedId.isNotBlank()) {
+                                    draftAreaId = pickedId
                                 }
-                            )
-                        }
+                                areaDropdownExpanded = false
+                            },
+                            onDismiss = { areaDropdownExpanded = false }
+                        )
                     }
                 }
 
@@ -1585,7 +1599,7 @@ private fun ProfileAvatarBadge(
                         )
                     }
                     Text(
-                        text = displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "M",
+                        text = displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "T",
                         style = MaterialTheme.typography.headlineMedium.copy(
                             fontWeight = FontWeight.ExtraBold
                         ),
