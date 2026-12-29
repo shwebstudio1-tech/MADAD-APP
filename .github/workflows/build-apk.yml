@@ -96,6 +96,8 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -196,6 +198,24 @@ jobs:
             TrustService-debug.apk.sha256
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish Latest APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="trust-service-latest"
+          TITLE="Trust Service Latest APK"
+          NOTES="Automated debug APK build from commit ${{ github.sha }} ($(date -u '+%Y-%m-%d %H:%M UTC'))."
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" TrustService-debug.apk TrustService-debug.apk.sha256 --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --latest
+          else
+            gh release create "$TAG" TrustService-debug.apk TrustService-debug.apk.sha256 \
+              --target "${{ github.sha }}" \
+              --title "$TITLE" \
+              --notes "$NOTES" \
+              --latest
+          fi
 
   build-release-aab:
     name: Build Signed Release AAB
